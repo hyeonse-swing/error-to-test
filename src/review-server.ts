@@ -2,6 +2,8 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { openReview, type ReviewOptions } from './review-session.ts';
+import { parseCopiedReference } from './trace.ts';
+import { record } from './validation.ts';
 
 async function readRequest(req: IncomingMessage): Promise<unknown> {
   const parts: Buffer[] = [];
@@ -18,7 +20,8 @@ async function readRequest(req: IncomingMessage): Promise<unknown> {
 export async function startReview(options: ReviewOptions, port = 0) {
   const session = await openReview(options);
   const assets = new Map([
-    ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']],
+    ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']],
+    ['/style.css', ['style.css', 'text/css']],
   ]);
   let origin = '';
   let busy = false;
@@ -40,7 +43,7 @@ export async function startReview(options: ReviewOptions, port = 0) {
       }
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       if (req.method === 'GET' && route === '/api/session') { res.end(JSON.stringify(session.state())); return; }
-      if (req.method !== 'POST' || !/^\/api\/(draft|preview|generate|acknowledge|prepare)$/.test(route)) {
+      if (req.method !== 'POST' || !/^\/api\/(reference|draft|preview|generate|acknowledge|prepare)$/.test(route)) {
         res.writeHead(404).end(); return;
       }
       if (req.headers.origin !== origin || req.headers['content-type']?.split(';')[0] !== 'application/json') {
@@ -48,6 +51,14 @@ export async function startReview(options: ReviewOptions, port = 0) {
       }
       if (busy) { res.writeHead(409).end(JSON.stringify({ error: 'A review operation is in progress.' })); return; }
       busy = true; locked = true;
+      if (route === '/api/reference') {
+        const body = record(await readRequest(req), 'reference request');
+        let reference;
+        try { reference = parseCopiedReference(body.reference); }
+        catch { throw new Error('Invalid error reference. Paste JSON with project and eventId strings.'); }
+        const groupIds = session.lookupReference(reference.project, reference.eventId);
+        res.end(JSON.stringify({ groupIds })); return;
+      }
       const result = await session.execute(route.slice(5), await readRequest(req));
       res.end(JSON.stringify(result));
     } catch (error) {

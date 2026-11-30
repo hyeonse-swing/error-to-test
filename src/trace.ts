@@ -54,6 +54,30 @@ const casePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const runPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const caseStatuses = new Set(['passed', 'failed', 'flaky', 'blocked', 'skipped', 'error', 'not-run']);
 
+function safeReferenceField(value: unknown, label: 'project' | 'eventId'): string {
+  const result = text(value, label);
+  if (redactText(result) !== result) throw new Error(`${label} contains data that cannot be safely displayed.`);
+  return result;
+}
+
+/** Parse the copied Browser Error Log reference with the same limits as trace. */
+export function parseCopiedReference(value: unknown): { project: string; eventId: string } {
+  if (typeof value !== 'string') throw new Error('--reference requires a JSON object with project and eventId strings.');
+  if (Buffer.byteLength(value, 'utf8') > 64 * 1024) throw new Error('--reference JSON must be 64 KiB or smaller.');
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); }
+  catch { throw new Error('--reference requires a JSON object with project and eventId strings.'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('--reference requires a JSON object with project and eventId strings.');
+  }
+  const candidate = parsed as Record<string, unknown>;
+  if (typeof candidate.project !== 'string' || !candidate.project.trim() ||
+    typeof candidate.eventId !== 'string' || !candidate.eventId.trim()) {
+    throw new Error('--reference requires a JSON object with project and eventId strings.');
+  }
+  return { project: safeReferenceField(candidate.project, 'project'), eventId: safeReferenceField(candidate.eventId, 'eventId') };
+}
+
 function checked(value: unknown, pattern: RegExp, label: string): string {
   const result = text(value, label);
   if (!pattern.test(result)) throw new Error(`Invalid ${label}.`);
@@ -67,10 +91,8 @@ function count(value: unknown, label: string): number {
 
 /** Find an event in one verified saved analysis and its latest linked run. */
 export async function readEventTrace(directory: string, eventId: string, options: ReadRunSummaryOptions & { project?: string } = {}): Promise<EventTrace> {
-  const requested = text(eventId, 'eventId');
-  if (redactText(requested) !== requested) throw new Error('eventId contains data that cannot be safely displayed.');
-  const project = options.project === undefined ? undefined : text(options.project, 'project');
-  if (project !== undefined && redactText(project) !== project) throw new Error('project contains data that cannot be safely displayed.');
+  const requested = safeReferenceField(eventId, 'eventId');
+  const project = options.project === undefined ? undefined : safeReferenceField(options.project, 'project');
 
   const snapshot = await readVerifiedBundle(directory);
   const readiness = summarizeReadiness(snapshot);

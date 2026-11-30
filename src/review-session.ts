@@ -80,6 +80,9 @@ export async function openReview(options: ReviewOptions) {
       coverage: analysis.coverage, profile: initial, editBlocker,
       rules: (template?.scenarios ?? []).map(rule => ({ id: rule.id, groupIds: analysis.groups.filter(group => matchesScenarioRule(rule, group)).map(group => group.id) })) };
   }
+  function lookupReference(project: string, eventId: string): string[] {
+    return analysis.groups.filter(group => group.project === project && group.eventIds.includes(eventId)).map(group => group.id);
+  }
   async function execute(action: string, payload: unknown) {
     if (!template) throw new Error(editBlocker);
     const body = record(payload, 'review action');
@@ -133,5 +136,5 @@ export async function openReview(options: ReviewOptions) {
     }
     throw new Error('Unknown review action.');
   }
-  return { state, execute };
+  return { state, lookupReference, execute };
 }
