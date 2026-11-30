@@ -94,3 +94,42 @@ test('review only writes via same-origin JSON requests on its loopback server', 
   assert.equal((await fetch(origin + '/api/draft', {method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,403);
   assert.equal((await fetch(origin + '/api/draft', {method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({profile:state.profile})})).status,200);
 });
+
+test('review finds exact project and every saved event ID, including groups outside selection', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'error-review-reference-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const sample = JSON.parse(await readFile(new URL('../examples/errors.json', import.meta.url), 'utf8'));
+  sample.events = sample.events.filter((event: { type: string }) => event.type !== 'manual');
+  sample.events.push({ ...sample.events[0], project: 'another-project', eventId: 'demo-js-2', viewId: 'other-view' });
+  const source = join(base, 'bundle');
+  await writeBundle(source, analyzeErrors(JSON.stringify(sample), { top: 1 }));
+  const { origin, server } = await startReview({ source, output: join(base, 'review') });
+  t.after(() => new Promise<void>(done => { server.closeAllConnections(); server.close(() => done()); }));
+  const state = await (await fetch(origin + '/api/session')).json();
+  const post = (reference: string) => fetch(origin + '/api/reference', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ reference }),
+  });
+  const lookup = async (project: string, eventId: string) => {
+    const response = await post(JSON.stringify({ project, eventId }));
+    assert.equal(response.status, 200);
+    return (await response.json()).groupIds as string[];
+  };
+  const demo = await lookup('error-to-test-demo', 'demo-js-2');
+  assert.equal(demo.length, 1);
+  assert.ok(state.groups.find((group: { id: string; eventIds: string[] }) => group.id === demo[0])?.eventIds.includes('demo-js-1'));
+  const other = await lookup('another-project', 'demo-js-2');
+  assert.equal(other.length, 1);
+  assert.notEqual(other[0], demo[0]);
+  const outside = await lookup('error-to-test-demo', 'demo-http-1');
+  assert.equal(outside.length, 1);
+  assert.ok(!state.candidates.some((candidate: { groupId: string }) => candidate.groupId === outside[0]));
+  assert.deepEqual(await lookup('missing-project', 'demo-js-2'), []);
+  for (const reference of ['{', '{}', '[]', JSON.stringify({ project: 'error-to-test-demo', eventId: 'token=private-secret' })]) {
+    const response = await post(reference);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /Invalid error reference/);
+  }
+  assert.equal((await fetch(origin + '/api/reference', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reference: '{}' }),
+  })).status, 403);
+});

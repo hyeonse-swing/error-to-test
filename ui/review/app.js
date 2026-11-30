@@ -7,6 +7,7 @@ let pending;
 let reviewed;
 let busy = false;
 let statusElement;
+let referenceText = '';
 const invalidSteps = new Map();
 
 function element(tag, className, text) {
@@ -102,6 +103,29 @@ function stringsField(label, rule, key) {
 function renderList() {
   const aside = element('aside', 'sidebar');
   append(aside, heading('Observed groups'), paragraph(`${session.groups.length} groups · ${session.candidates.length} selected candidates`, 'muted'));
+  const lookup = element('form', 'reference-lookup');
+  const input = element('input');
+  input.type = 'text';
+  input.maxLength = 65536;
+  input.value = referenceText;
+  input.addEventListener('input', () => { referenceText = input.value; });
+  const find = element('button', '', 'Find');
+  find.type = 'submit';
+  append(lookup, field('Error reference', input), paragraph('Paste the copied project and eventId JSON.', 'hint'), find);
+  lookup.addEventListener('submit', async event => {
+    event.preventDefault();
+    const value = await request('reference', { reference: referenceText });
+    if (!value) return;
+    if (!value.groupIds.length) {
+      showStatus('No event found for this reference in the saved analysis.', true);
+      return;
+    }
+    selectedGroup = value.groupIds[0];
+    render();
+    showStatus(value.groupIds.length === 1 ? 'Opened the matching error group.' : `Opened one of ${value.groupIds.length} matching error groups.`);
+    app.querySelector('.group-button[aria-current="true"]')?.focus();
+  });
+  aside.append(lookup);
   const navigation = element('nav');
   navigation.setAttribute('aria-label', 'Observed error groups');
   const selected = new Set(session.candidates.map(item => item.groupId));

@@ -159,7 +159,7 @@ test('trace accepts a copied project and event reference with exact quoted value
     assert.equal(JSON.parse(missing.stdout).found, false);
 
     for (const value of ['{', '{}', '[]', '"nested"', '{"project":"","eventId":"known"}',
-      JSON.stringify({ project, eventId: 123 })]) {
+      JSON.stringify({ project, eventId: 123 }), JSON.stringify({ project, eventId: 'token=private-secret' })]) {
       const invalid = run(['trace', directory, '--reference', value]);
       assert.equal(invalid.status, 1, invalid.stderr);
       assert.equal(invalid.stdout, '');

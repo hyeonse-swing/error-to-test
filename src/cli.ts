@@ -12,7 +12,7 @@ import { linkFlowQaReport } from './results.ts';
 import { readRunSummary, renderRunSummary, type RunSummary } from './run-summary.ts';
 import { readReadiness, renderReadiness, summarizeReadiness } from './readiness.ts';
 import { readCoverage, renderCoverage } from './coverage.ts';
-import { readEventTrace, renderEventTrace } from './trace.ts';
+import { parseCopiedReference, readEventTrace, renderEventTrace } from './trace.ts';
 import { refineBundle, reselectBundle } from './refinement.ts';
 import { startReview } from './review-server.ts';
 import { writePreparedWorkspace } from './review-session.ts';
@@ -407,22 +407,7 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
     let eventId = values['event-id'];
     let project = values.project;
     if (values.reference !== undefined) {
-      if (Buffer.byteLength(values.reference, 'utf8') > 64 * 1024) {
-        throw new Error('--reference JSON must be 64 KiB or smaller.');
-      }
-      let parsed: unknown;
-      try { parsed = JSON.parse(values.reference); }
-      catch { throw new Error('--reference requires a JSON object with project and eventId strings.'); }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('--reference requires a JSON object with project and eventId strings.');
-      }
-      const candidate = parsed as Record<string, unknown>;
-      if (typeof candidate.project !== 'string' || !candidate.project.trim() ||
-        typeof candidate.eventId !== 'string' || !candidate.eventId.trim()) {
-        throw new Error('--reference requires a JSON object with project and eventId strings.');
-      }
-      eventId = candidate.eventId;
-      project = candidate.project;
+      ({ eventId, project } = parseCopiedReference(values.reference));
     }
     const trace = await readEventTrace(resolve(positionals[1]), eventId!, {
       project, targetFingerprint: values['target-fingerprint'],
