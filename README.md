@@ -2,6 +2,8 @@
 
 Turn captured browser errors **or a pasted error report** into grouped issues, reviewable regression test candidates, and Flow QA suites. Runs locally without a model, browser SDK, or external service connection.
 
+Error to Test works standalone on pasted reports or JSONL; when pairing it with other `@ihyeon` packages, see the [@ihyeon QA Suite compatibility hub](https://qa.hyeonse.dev/).
+
 [![npm](https://img.shields.io/npm/v/@ihyeon/error-to-test)](https://www.npmjs.com/package/@ihyeon/error-to-test) [![CI](https://github.com/hyeonse-swing/error-to-test/actions/workflows/ci.yml/badge.svg)](https://github.com/hyeonse-swing/error-to-test/actions/workflows/ci.yml)
 
 [한국어](https://github.com/hyeonse-swing/error-to-test/blob/main/README.ko.md)
