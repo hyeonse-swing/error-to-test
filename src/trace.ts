@@ -65,7 +65,7 @@ export function parseCopiedReference(value: unknown): { project: string; eventId
   if (typeof value !== 'string') throw new Error('--reference requires a JSON object with project and eventId strings.');
   if (Buffer.byteLength(value, 'utf8') > 64 * 1024) throw new Error('--reference JSON must be 64 KiB or smaller.');
   let parsed: unknown;
-  try { parsed = JSON.parse(value); }
+  try { parsed = JSON.parse(value.replace(/^\uFEFF/, '')); }
   catch { throw new Error('--reference requires a JSON object with project and eventId strings.'); }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('--reference requires a JSON object with project and eventId strings.');

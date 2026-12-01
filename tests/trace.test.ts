@@ -147,6 +147,9 @@ test('trace accepts a copied project and event reference with exact quoted value
     await writeBundle(directory, analyzeErrors(source));
     const reference = JSON.stringify({ project, eventId, ignored: 'does not affect lookup' });
     const result = run(['trace', directory, '--reference', reference, '--format', 'json']);
+    const withBom = run(['trace', directory, '--reference', '\uFEFF' + reference, '--format', 'json']);
+    assert.equal(withBom.status, 0, withBom.stderr);
+    assert.deepEqual(JSON.parse(withBom.stdout), JSON.parse(result.stdout));
     assert.equal(result.status, 0, result.stderr);
     const trace = JSON.parse(result.stdout);
     assert.equal(trace.project, project);

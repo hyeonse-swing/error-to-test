@@ -1,12 +1,16 @@
 const app = document.querySelector('#app');
 let session;
 let selectedGroup;
+let selectedOnly = false;
 let profile;
 let preview;
 let pending;
 let reviewed;
 let busy = false;
 let statusElement;
+let draftStatus;
+let savedRules = new Map();
+const unsavedRules = new Set();
 let referenceText = '';
 const invalidSteps = new Map();
 
@@ -72,7 +76,25 @@ async function request(action, payload) {
     for (const control of enabled) control.disabled = false;
   }
 }
-function changed() {
+function confirmUnsaved(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+function updateDraftStatus() {
+  const dirty = unsavedRules.size > 0;
+  if (dirty) window.addEventListener('beforeunload', confirmUnsaved);
+  else window.removeEventListener('beforeunload', confirmUnsaved);
+  if (draftStatus) draftStatus.textContent = dirty ? 'Unsaved changes' : '';
+}
+function rememberDraft() {
+  savedRules = new Map((profile?.scenarios ?? []).map(rule => [rule.id, JSON.stringify(rule)]));
+  unsavedRules.clear();
+  updateDraftStatus();
+}
+function changed(rule) {
+  if (invalidSteps.has(rule.id) || JSON.stringify(rule) !== savedRules.get(rule.id)) unsavedRules.add(rule.id);
+  else unsavedRules.delete(rule.id);
+  updateDraftStatus();
   preview = undefined;
   pending = undefined;
   reviewed = undefined;
@@ -83,14 +105,12 @@ function textarea(value, rows = 3) {
   const control = element('textarea');
   control.value = value || '';
   control.rows = rows;
-  control.addEventListener('input', changed);
   return control;
 }
 function textInput(value) {
   const control = element('input');
   control.type = 'text';
   control.value = value || '';
-  control.addEventListener('input', changed);
   return control;
 }
 function stringsField(label, rule, key) {
@@ -102,6 +122,7 @@ function stringsField(label, rule, key) {
 }
 function renderList() {
   const aside = element('aside', 'sidebar');
+  const selected = new Set(session.candidates.map(item => item.groupId));
   append(aside, heading('Observed groups'), paragraph(`${session.groups.length} groups · ${session.candidates.length} selected candidates`, 'muted'));
   const lookup = element('form', 'reference-lookup');
   const input = element('input');
@@ -121,21 +142,35 @@ function renderList() {
       return;
     }
     selectedGroup = value.groupIds[0];
+    if (!selected.has(selectedGroup)) selectedOnly = false;
     render();
     showStatus(value.groupIds.length === 1 ? 'Opened the matching error group.' : `Opened one of ${value.groupIds.length} matching error groups.`);
     app.querySelector('.group-button[aria-current="true"]')?.focus();
   });
   aside.append(lookup);
+  const filter = element('label', 'check-field');
+  const toggle = element('input');
+  toggle.type = 'checkbox';
+  toggle.id = 'selected-only';
+  toggle.checked = selectedOnly;
+  toggle.addEventListener('change', () => {
+    selectedOnly = toggle.checked;
+    if (selectedOnly && !selected.has(selectedGroup)) selectedGroup = session.candidates[0]?.groupId;
+    render();
+    document.querySelector('#selected-only')?.focus();
+  });
+  append(filter, toggle, element('span', '', 'Selected candidates only'));
+  aside.append(filter);
   const navigation = element('nav');
   navigation.setAttribute('aria-label', 'Observed error groups');
-  const selected = new Set(session.candidates.map(item => item.groupId));
   for (const group of session.groups) {
+    if (selectedOnly && !selected.has(group.id)) continue;
     const control = button(group.message.trim() ? group.message : '(no error message)', () => { selectedGroup = group.id; render(); }, 'group-button');
     control.setAttribute('aria-current', selectedGroup === group.id ? 'true' : 'false');
     append(control, element('small', '', `${group.id} · ${selected.has(group.id) ? 'Selected' : 'Outside selection'}`));
     navigation.append(control);
   }
-  if (!session.groups.length) append(navigation, paragraph('No groups in this analysis.'));
+  if (!navigation.childElementCount) append(navigation, paragraph(selectedOnly ? 'No selected candidates.' : 'No groups in this analysis.'));
   return append(aside, navigation);
 }
 function renderEvidence(group) {
@@ -197,7 +232,7 @@ function editRule(rule) {
   panel.append(stringsField('Preconditions', rule, 'preconditions'));
   const checkLabel = element('label', 'check-field');
   const check = element('input'); check.type = 'checkbox'; check.checked = rule.setupConfirmed;
-  check.addEventListener('change', () => { rule.setupConfirmed = check.checked; changed(); });
+  check.addEventListener('change', () => { rule.setupConfirmed = check.checked; changed(rule); });
   append(checkLabel, check, element('span', '', 'Setup and required preconditions confirmed'));
   panel.append(checkLabel);
   panel.append(stringsField('Remaining questions', rule, 'questions'));
@@ -218,6 +253,9 @@ function editRule(rule) {
     }
   });
   append(panel, field('Test steps · JSON array', steps), paragraph('Use open only for observed paths. Add confirmed actions and assertions yourself. Invalid JSON blocks preview.', 'hint'));
+  panel.addEventListener('input', event => {
+    if (event.target !== check) changed(rule);
+  });
   return panel;
 }
 function renderEditor(group) {
@@ -238,7 +276,10 @@ function renderWorkflow() {
     button('Save draft', async () => {
       if (invalidSteps.size) return showStatus('Fix the step JSON for ' + [...invalidSteps.keys()].join(', ') + ' before saving.', true);
       const value = await request('draft', { profile });
-      if (value) showStatus(`Draft saved in the review output as ${value.file}. Reopen with --draft to continue.`);
+      if (value) {
+        rememberDraft();
+        showStatus(`Draft saved in the review output as ${value.file}. Reopen with --draft to continue.`);
+      }
     }, '', !!session.editBlocker),
     button('Preview changes', async () => {
       if (invalidSteps.size) return showStatus('Fix the step JSON for ' + [...invalidSteps.keys()].join(', ') + ' before preview.', true);
@@ -337,6 +378,10 @@ function render() {
   top.append(details);
   statusElement = element('p', 'status'); statusElement.setAttribute('role', 'status');
   top.append(statusElement);
+  draftStatus = element('span', 'draft-status');
+  draftStatus.setAttribute('aria-live', 'polite');
+  top.append(draftStatus);
+  updateDraftStatus();
   app.append(top);
   const layout = element('div', 'layout');
   const group = session.groups.find(item => item.id === selectedGroup);
@@ -355,6 +400,7 @@ async function start() {
     if (!response.ok) throw new Error('Could not open the verified analysis.');
     session = await response.json();
     profile = session.profile;
+    rememberDraft();
     selectedGroup = session.candidates[0]?.groupId || session.groups[0]?.id;
     render();
   } catch (error) {
