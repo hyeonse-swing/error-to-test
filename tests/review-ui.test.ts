@@ -41,10 +41,22 @@ test('local review keeps original evidence, verifies previews and gates workspac
   assert.deepEqual(resumed.state().stepText, stepText);
   assert.deepEqual(resumed.state().profile?.scenarios[0]?.steps, profile.scenarios[0]?.steps);
   assert.deepEqual(restored.state().stepText, {});
+  const incompleteStructure = structuredClone(profile);
+  Object.assign(incompleteStructure.scenarios[0]!, { steps: [{ type: 'assertText' }] });
+  const structuralText = { [profile.scenarios[0]!.id]: '[{"type":"assertText"}]' };
+  const structurallyIncomplete = await app.execute('draft', { profile: incompleteStructure, stepText: structuralText });
+  const structuralDraft = await readFile(join(opts.output, structurallyIncomplete.file!), 'utf8');
+  const reopened = await openReview({ ...opts, output: join(opts.base, 'reopened'), draft: structuralDraft });
+  assert.deepEqual(reopened.state().stepText, structuralText);
+  assert.deepEqual(reopened.state().profile?.scenarios[0]?.steps, profile.scenarios[0]?.steps);
+  await assert.rejects(app.execute('preview', { profile: incompleteStructure }), /locator|expected/);
   await assert.rejects(app.execute('preview', { profile, stepText }), /Resolve the draft step text/);
   await assert.rejects(app.execute('draft', { profile, stepText: { missing: '[' } }), /original rule/);
   await assert.rejects(app.execute('draft', { profile, stepText: {
     [pendingAnswer.scenarios[0]!.id]: '{"password": "fixture-secret",',
+  } }), /sensitive/);
+  await assert.rejects(app.execute('draft', { profile, stepText: {
+    [pendingAnswer.scenarios[0]!.id]: '[{"type":"fill","locator":{"by":"label","value":"Password"},"value":"fixture-only"},{"type":"assertText"}]',
   } }), /sensitive/);
   await assert.rejects(openReview({...opts, output: join(opts.base, 'wrong'), draft: draft.replace(/"fingerprint": "[0-9a-f]+"/, '"fingerprint": "other"')}), /does not match/);
   const preview = await app.execute('preview', {profile});

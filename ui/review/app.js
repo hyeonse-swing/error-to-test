@@ -12,7 +12,8 @@ let draftStatus;
 let savedRules = new Map();
 const unsavedRules = new Set();
 let referenceText = '';
-const invalidSteps = new Map();
+const invalidSteps = new Set();
+const editedStepText = new Map();
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -92,7 +93,7 @@ function rememberDraft() {
   updateDraftStatus();
 }
 function ruleDraft(rule) {
-  return JSON.stringify([rule, invalidSteps.get(rule.id) ?? null]);
+  return JSON.stringify([rule, editedStepText.get(rule.id) ?? null]);
 }
 function changed(rule) {
   if (ruleDraft(rule) !== savedRules.get(rule.id)) unsavedRules.add(rule.id);
@@ -109,6 +110,17 @@ function textarea(value, rows = 3) {
   control.value = value || '';
   control.rows = rows;
   return control;
+}
+function updateStepText(rule, value) {
+  editedStepText.set(rule.id, value);
+  try {
+    const parsed = JSON.parse(value);
+    if (!Array.isArray(parsed)) throw new Error('Expected an array.');
+    rule.steps = parsed;
+    invalidSteps.delete(rule.id);
+  } catch {
+    invalidSteps.add(rule.id);
+  }
 }
 function textInput(value) {
   const control = element('input');
@@ -240,20 +252,13 @@ function editRule(rule) {
   panel.append(checkLabel);
   panel.append(stringsField('Remaining questions', rule, 'questions'));
   append(panel, paragraph('Resolve a question only after recording the verified answer in a field above.', 'hint'));
-  const steps = textarea(invalidSteps.get(rule.id) ?? JSON.stringify(rule.steps, null, 2), 9);
+  const steps = textarea(editedStepText.get(rule.id) ?? JSON.stringify(rule.steps, null, 2), 9);
   if (invalidSteps.has(rule.id)) steps.setAttribute('aria-invalid', 'true');
   steps.spellcheck = false;
   steps.addEventListener('input', () => {
-    try {
-      const parsed = JSON.parse(steps.value);
-      if (!Array.isArray(parsed)) throw new Error('Expected an array.');
-      rule.steps = parsed;
-      invalidSteps.delete(rule.id);
-      steps.removeAttribute('aria-invalid');
-    } catch {
-      invalidSteps.set(rule.id, steps.value);
-      steps.setAttribute('aria-invalid', 'true');
-    }
+    updateStepText(rule, steps.value);
+    if (invalidSteps.has(rule.id)) steps.setAttribute('aria-invalid', 'true');
+    else steps.removeAttribute('aria-invalid');
   });
   append(panel, field('Test steps · JSON array', steps), paragraph('Use open only for observed paths. You can save unfinished JSON as a draft. Complete it before previewing the test.', 'hint'));
   panel.addEventListener('input', event => {
@@ -277,7 +282,7 @@ function renderWorkflow() {
   const controls = element('div', 'button-row');
   append(controls,
     button('Save draft', async () => {
-      const value = await request('draft', { profile, stepText: Object.fromEntries(invalidSteps) });
+      const value = await request('draft', { profile, stepText: Object.fromEntries(editedStepText) });
       if (value) {
         rememberDraft();
         showStatus(`Draft saved in the review output as ${value.file}. Reopen with --draft to continue.`);
@@ -402,7 +407,9 @@ async function start() {
     if (!response.ok) throw new Error('Could not open the verified analysis.');
     session = await response.json();
     profile = session.profile;
-    for (const [id, text] of Object.entries(session.stepText ?? {})) invalidSteps.set(id, text);
+    for (const rule of profile?.scenarios ?? []) {
+      if (Object.hasOwn(session.stepText ?? {}, rule.id)) updateStepText(rule, session.stepText[rule.id]);
+    }
     rememberDraft();
     selectedGroup = session.candidates[0]?.groupId || session.groups[0]?.id;
     render();
