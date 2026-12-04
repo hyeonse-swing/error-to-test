@@ -87,12 +87,15 @@ function updateDraftStatus() {
   if (draftStatus) draftStatus.textContent = dirty ? 'Unsaved changes' : '';
 }
 function rememberDraft() {
-  savedRules = new Map((profile?.scenarios ?? []).map(rule => [rule.id, JSON.stringify(rule)]));
+  savedRules = new Map((profile?.scenarios ?? []).map(rule => [rule.id, ruleDraft(rule)]));
   unsavedRules.clear();
   updateDraftStatus();
 }
+function ruleDraft(rule) {
+  return JSON.stringify([rule, invalidSteps.get(rule.id) ?? null]);
+}
 function changed(rule) {
-  if (invalidSteps.has(rule.id) || JSON.stringify(rule) !== savedRules.get(rule.id)) unsavedRules.add(rule.id);
+  if (ruleDraft(rule) !== savedRules.get(rule.id)) unsavedRules.add(rule.id);
   else unsavedRules.delete(rule.id);
   updateDraftStatus();
   preview = undefined;
@@ -252,7 +255,7 @@ function editRule(rule) {
       steps.setAttribute('aria-invalid', 'true');
     }
   });
-  append(panel, field('Test steps · JSON array', steps), paragraph('Use open only for observed paths. Add confirmed actions and assertions yourself. Invalid JSON blocks preview.', 'hint'));
+  append(panel, field('Test steps · JSON array', steps), paragraph('Use open only for observed paths. You can save unfinished JSON as a draft. Complete it before previewing the test.', 'hint'));
   panel.addEventListener('input', event => {
     if (event.target !== check) changed(rule);
   });
@@ -274,8 +277,7 @@ function renderWorkflow() {
   const controls = element('div', 'button-row');
   append(controls,
     button('Save draft', async () => {
-      if (invalidSteps.size) return showStatus('Fix the step JSON for ' + [...invalidSteps.keys()].join(', ') + ' before saving.', true);
-      const value = await request('draft', { profile });
+      const value = await request('draft', { profile, stepText: Object.fromEntries(invalidSteps) });
       if (value) {
         rememberDraft();
         showStatus(`Draft saved in the review output as ${value.file}. Reopen with --draft to continue.`);
@@ -400,6 +402,7 @@ async function start() {
     if (!response.ok) throw new Error('Could not open the verified analysis.');
     session = await response.json();
     profile = session.profile;
+    for (const [id, text] of Object.entries(session.stepText ?? {})) invalidSteps.set(id, text);
     rememberDraft();
     selectedGroup = session.candidates[0]?.groupId || session.groups[0]?.id;
     render();
