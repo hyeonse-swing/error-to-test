@@ -123,7 +123,9 @@ export async function openReview(options: ReviewOptions) {
       const text = jsonText(profile);
       if (action === 'draft') {
         const name = 'draft-' + randomUUID() + '.json';
-        const content = jsonText({ schemaVersion: 'error-to-test/review-draft-1', fingerprint, profile,
+        // The raw text is authoritative for edited steps, including unfinished JSON.
+        const scenarios = profile.scenarios.map(rule => Object.hasOwn(draftStepText, rule.id) ? { ...rule, steps: [] } : rule);
+        const content = jsonText({ schemaVersion: 'error-to-test/review-draft-1', fingerprint, profile: { ...profile, scenarios },
           ...(Object.keys(draftStepText).length ? { stepText: draftStepText } : {}) });
         if (Buffer.byteLength(content) > sizeLimit + 1024) throw new Error('The review draft exceeds the 1 MiB limit.');
         await writeFile(join(root, name), content, { flag: 'wx', mode: 0o600 });
