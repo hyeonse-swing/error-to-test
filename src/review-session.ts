@@ -7,8 +7,8 @@ import { matchesScenarioRule, parseProfile, stepsContainSensitiveData } from './
 import { refineBundle } from './refinement.ts';
 import { summarizeReadiness } from './readiness.ts';
 import { redactText } from './redact.ts';
-import { hash, record } from './validation.ts';
-import type { Analysis, AppProfile } from './types.ts';
+import { hash, parseWebSteps, record } from './validation.ts';
+import type { Analysis, AppProfile, WebStep } from './types.ts';
 
 type Snapshot = Awaited<ReturnType<typeof readVerifiedBundle>>;
 export interface ReviewOptions {
@@ -31,7 +31,7 @@ export async function writePreparedWorkspace(out: string, snapshot: Snapshot) {
 }
 
 // An incomplete rule may be saved as a draft. Final generation always runs refine's full validation.
-function readEditedProfile(raw: unknown, initial: AppProfile, draft: boolean): AppProfile {
+function readEditedProfile(raw: unknown, initial: AppProfile, draft: boolean, stepText: Record<string, string> = {}): AppProfile {
   const value = record(raw, 'profile');
   if (Buffer.byteLength(jsonText(value)) > sizeLimit || !Array.isArray(value.scenarios) || value.scenarios.length !== initial.scenarios.length) {
     throw new Error('Keep the original rules and their order within the 1 MiB limit.');
@@ -43,7 +43,9 @@ function readEditedProfile(raw: unknown, initial: AppProfile, draft: boolean): A
     if (rule.id !== original.id || JSON.stringify(rule.match) !== JSON.stringify(original.match)) throw new Error('The review cannot change rule identities, order, or scope.');
     const fields = draft ? ['title', 'requirement', 'expectedSource'].filter(key => rule[key] === '') : [];
     blanks.push(fields);
-    return { ...rule, ...Object.fromEntries(fields.map(key => [key, 'Incomplete draft'])) };
+    const steps = Object.hasOwn(stepText, original.id)
+      ? parsedDraftSteps(stepText[original.id]!) ?? original.steps : rule.steps;
+    return { ...rule, steps, ...Object.fromEntries(fields.map(key => [key, 'Incomplete draft'])) };
   });
   const profile = parseProfile({ ...value, scenarios: filled });
   for (const [index, rule] of profile.scenarios.entries()) {
@@ -51,6 +53,19 @@ function readEditedProfile(raw: unknown, initial: AppProfile, draft: boolean): A
     for (const field of blanks[index]!) rule[field as 'title' | 'requirement' | 'expectedSource'] = '';
   }
   return profile;
+}
+
+function parsedDraftSteps(text: string): WebStep[] | undefined {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return undefined; }
+  if (!Array.isArray(value)) return undefined;
+  // An unfinished step can coexist with fully written steps in the same draft.
+  for (const step of value) {
+    let parsed: WebStep[];
+    try { parsed = parseWebSteps([step], 'draft step'); } catch { continue; }
+    if (stepsContainSensitiveData(parsed)) throw new Error('Remove sensitive values from the draft step text.');
+  }
+  try { return parseWebSteps(value, 'draft steps'); } catch { return undefined; }
 }
 
 function readDraftStepText(raw: unknown, profile: AppProfile): Record<string, string> {
@@ -79,8 +94,8 @@ export async function openReview(options: ReviewOptions) {
   if (options.draft) {
     const draft = record(JSON.parse(options.draft), 'draft');
     if (!template || draft.schemaVersion !== 'error-to-test/review-draft-1' || draft.fingerprint !== fingerprint) throw new Error('Draft does not match this verified bundle.');
-    initial = readEditedProfile(draft.profile, template, true);
-    stepText = readDraftStepText(draft.stepText, initial);
+    stepText = readDraftStepText(draft.stepText, template);
+    initial = readEditedProfile(draft.profile, template, true, stepText);
   }
   // Reserve a new private directory once. The browser can only choose fixed operations inside it.
   await mkdir(dirname(options.output), { recursive: true });
@@ -102,9 +117,10 @@ export async function openReview(options: ReviewOptions) {
     const checked = await readVerifiedBundle(options.source, { input: options.input });
     if (jsonText(checked.provenance) !== jsonText(original.provenance)) throw new Error('The source bundle changed. Reopen the review.');
     if (action === 'draft' || action === 'generate' || action === 'preview') {
-      const profile = readEditedProfile(body.profile, template, action === 'draft');
+      const draftStepText = readDraftStepText(body.stepText, template);
+      if (action !== 'draft' && Object.keys(draftStepText).length) throw new Error('Resolve the draft step text before continuing.');
+      const profile = readEditedProfile(body.profile, template, action === 'draft', draftStepText);
       const text = jsonText(profile);
-      const draftStepText = readDraftStepText(body.stepText, profile);
       if (action === 'draft') {
         const name = 'draft-' + randomUUID() + '.json';
         const content = jsonText({ schemaVersion: 'error-to-test/review-draft-1', fingerprint, profile,
@@ -113,7 +129,6 @@ export async function openReview(options: ReviewOptions) {
         await writeFile(join(root, name), content, { flag: 'wx', mode: 0o600 });
         return { file: name };
       }
-      if (Object.keys(draftStepText).length) throw new Error('Resolve the draft step text before continuing.');
       const refined = await refineBundle(options.source, text);
       if (!refined.refinement || refined.refinement.sourceAnalysisSha256 !== original.provenance.analysisSha256 || refined.refinement.sourceSuiteSha256 !== original.provenance.suiteSha256) throw new Error('The source changed during refinement.');
       const changes = profile.scenarios.flatMap((rule, i) => JSON.stringify(rule) === JSON.stringify(template.scenarios[i]) ? [] : [rule.id]);
