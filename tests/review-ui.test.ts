@@ -34,6 +34,18 @@ test('local review keeps original evidence, verifies previews and gates workspac
   const draft = await readFile(join(opts.output, saved.file!), 'utf8');
   const restored = await openReview({...opts, output: join(opts.base, 'second'), draft});
   assert.equal(restored.state().profile?.scenarios[0]?.requirement, '');
+  const stepText = { [pendingAnswer.scenarios[0]!.id]: '[{\n  "type": "assertText",' };
+  const unfinished = await app.execute('draft', { profile: pendingAnswer, stepText });
+  const unfinishedDraft = await readFile(join(opts.output, unfinished.file!), 'utf8');
+  const resumed = await openReview({ ...opts, output: join(opts.base, 'resumed'), draft: unfinishedDraft });
+  assert.deepEqual(resumed.state().stepText, stepText);
+  assert.deepEqual(resumed.state().profile?.scenarios[0]?.steps, profile.scenarios[0]?.steps);
+  assert.deepEqual(restored.state().stepText, {});
+  await assert.rejects(app.execute('preview', { profile, stepText }), /Resolve the draft step text/);
+  await assert.rejects(app.execute('draft', { profile, stepText: { missing: '[' } }), /original rule/);
+  await assert.rejects(app.execute('draft', { profile, stepText: {
+    [pendingAnswer.scenarios[0]!.id]: '{"password": "fixture-secret",',
+  } }), /sensitive/);
   await assert.rejects(openReview({...opts, output: join(opts.base, 'wrong'), draft: draft.replace(/"fingerprint": "[0-9a-f]+"/, '"fingerprint": "other"')}), /does not match/);
   const preview = await app.execute('preview', {profile});
   await assert.rejects(app.execute('generate', {profile, profileHash: 'old'}), /Preview/);

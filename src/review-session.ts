@@ -53,6 +53,17 @@ function readEditedProfile(raw: unknown, initial: AppProfile, draft: boolean): A
   return profile;
 }
 
+function readDraftStepText(raw: unknown, profile: AppProfile): Record<string, string> {
+  if (raw === undefined) return {};
+  const rules = new Set(profile.scenarios.map(rule => rule.id));
+  const fields = Object.entries(record(raw, 'draft step text'));
+  for (const [id, text] of fields) {
+    if (!rules.has(id) || typeof text !== 'string') throw new Error('Draft step text must belong to an original rule.');
+    if (redactText(text) !== text) throw new Error('Remove sensitive values from the draft step text.');
+  }
+  return Object.fromEntries(fields) as Record<string, string>;
+}
+
 export async function openReview(options: ReviewOptions) {
   const original = await readVerifiedBundle(options.source, { input: options.input });
   const readiness = summarizeReadiness(original);
@@ -64,10 +75,12 @@ export async function openReview(options: ReviewOptions) {
     : analysis.groups.some(group => !group.context && analysis.candidates.some(candidate => candidate.groupId === group.id)) ? 'Reanalyze the original input to restore missing group context.' : '';
   const template = editBlocker ? null : createProfileTemplate(analysis, { profile: options.profile });
   let initial = template;
+  let stepText: Record<string, string> = {};
   if (options.draft) {
     const draft = record(JSON.parse(options.draft), 'draft');
     if (!template || draft.schemaVersion !== 'error-to-test/review-draft-1' || draft.fingerprint !== fingerprint) throw new Error('Draft does not match this verified bundle.');
     initial = readEditedProfile(draft.profile, template, true);
+    stepText = readDraftStepText(draft.stepText, initial);
   }
   // Reserve a new private directory once. The browser can only choose fixed operations inside it.
   await mkdir(dirname(options.output), { recursive: true });
@@ -77,7 +90,7 @@ export async function openReview(options: ReviewOptions) {
   let approved: { folder: string; file: string; fingerprint: string } | undefined;
   function state() {
     return { readiness, sourceChecked: original.verification.sourceChecked, groups: analysis.groups, candidates: analysis.candidates,
-      coverage: analysis.coverage, profile: initial, editBlocker,
+      coverage: analysis.coverage, profile: initial, editBlocker, stepText,
       rules: (template?.scenarios ?? []).map(rule => ({ id: rule.id, groupIds: analysis.groups.filter(group => matchesScenarioRule(rule, group)).map(group => group.id) })) };
   }
   function lookupReference(project: string, eventId: string): string[] {
@@ -91,11 +104,16 @@ export async function openReview(options: ReviewOptions) {
     if (action === 'draft' || action === 'generate' || action === 'preview') {
       const profile = readEditedProfile(body.profile, template, action === 'draft');
       const text = jsonText(profile);
+      const draftStepText = readDraftStepText(body.stepText, profile);
       if (action === 'draft') {
         const name = 'draft-' + randomUUID() + '.json';
-        await writeFile(join(root, name), jsonText({ schemaVersion: 'error-to-test/review-draft-1', fingerprint, profile }), { flag: 'wx', mode: 0o600 });
+        const content = jsonText({ schemaVersion: 'error-to-test/review-draft-1', fingerprint, profile,
+          ...(Object.keys(draftStepText).length ? { stepText: draftStepText } : {}) });
+        if (Buffer.byteLength(content) > sizeLimit + 1024) throw new Error('The review draft exceeds the 1 MiB limit.');
+        await writeFile(join(root, name), content, { flag: 'wx', mode: 0o600 });
         return { file: name };
       }
+      if (Object.keys(draftStepText).length) throw new Error('Resolve the draft step text before continuing.');
       const refined = await refineBundle(options.source, text);
       if (!refined.refinement || refined.refinement.sourceAnalysisSha256 !== original.provenance.analysisSha256 || refined.refinement.sourceSuiteSha256 !== original.provenance.suiteSha256) throw new Error('The source changed during refinement.');
       const changes = profile.scenarios.flatMap((rule, i) => JSON.stringify(rule) === JSON.stringify(template.scenarios[i]) ? [] : [rule.id]);
