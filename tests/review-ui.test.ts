@@ -119,6 +119,34 @@ test('review only writes via same-origin JSON requests on its loopback server', 
   assert.equal((await fetch(origin + '/api/draft', {method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({profile:state.profile})})).status,200);
 });
 
+test('a large edited draft saves one copy of the steps and restores the original text', async t => {
+  const opts = await fixture();
+  t.after(() => rm(opts.base, { recursive: true, force: true }));
+  const { origin, server } = await startReview(opts);
+  t.after(() => new Promise<void>(done => { server.closeAllConnections(); server.close(() => done()); }));
+  const { profile } = await (await fetch(origin + '/api/session')).json();
+  const rule = profile.scenarios[0];
+  const steps = Array.from({ length: 70 }, () => ({
+    type: 'fill', locator: { by: 'label', value: 'Sample notes' }, value: 'x'.repeat(7900),
+  }));
+  const stepText = { [rule.id]: JSON.stringify(steps, null, 2) };
+  const post = (body: string) => fetch(origin + '/api/draft', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, body,
+  });
+  const oversized = JSON.stringify({ profile: { ...profile, scenarios: [{ ...rule, steps }, ...profile.scenarios.slice(1)] }, stepText });
+  assert.ok(Buffer.byteLength(oversized) > 1024 * 1024);
+  assert.equal((await post(oversized)).status, 400);
+  rule.steps = [];
+  const response = await post(JSON.stringify({ profile, stepText }));
+  const result = await response.json();
+  assert.equal(response.status, 200, result.error);
+  const draft = await readFile(join(opts.output, result.file), 'utf8');
+  assert.deepEqual(JSON.parse(draft).profile.scenarios[0].steps, []);
+  const resumed = await openReview({ ...opts, output: join(opts.base, 'resumed-large'), draft });
+  assert.deepEqual(resumed.state().stepText, stepText);
+  assert.deepEqual(resumed.state().profile?.scenarios[0]?.steps, steps);
+});
+
 test('review finds exact project and every saved event ID, including groups outside selection', async t => {
   const base = await mkdtemp(join(tmpdir(), 'error-review-reference-'));
   t.after(() => rm(base, { recursive: true, force: true }));

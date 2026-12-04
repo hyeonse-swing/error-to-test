@@ -282,7 +282,8 @@ function renderWorkflow() {
   const controls = element('div', 'button-row');
   append(controls,
     button('Save draft', async () => {
-      const value = await request('draft', { profile, stepText: Object.fromEntries(editedStepText) });
+      const scenarios = profile.scenarios.map(rule => editedStepText.has(rule.id) ? { ...rule, steps: [] } : rule);
+      const value = await request('draft', { profile: { ...profile, scenarios }, stepText: Object.fromEntries(editedStepText) });
       if (value) {
         rememberDraft();
         showStatus(`Draft saved in the review output as ${value.file}. Reopen with --draft to continue.`);
