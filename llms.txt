@@ -6,4 +6,4 @@
 - [Portable skill](skills/error-to-test/SKILL.md): copy the entire folder, including its reference.
 - [English guide](README.md): CLI, schemas, API, verification, and result interpretation.
 - [한국어 안내](README.ko.md): 한국어 사용법과 검증 범위.
-- [@ihyeon QA Suite compatibility hub](https://qa.hyeonse.dev/): standalone usage and optional package pairing across all six `@ihyeon` npm packages.
+- [@ihyeon QA Suite compatibility hub](https://qa.hyeonse.dev/): standalone usage and optional package pairing across all seven `@ihyeon` npm packages.
