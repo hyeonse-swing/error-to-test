@@ -195,7 +195,7 @@ test('bundle writes Flow QA layout, verifies source bytes and preserves existing
     const analysis = analyzeErrors(source, { page: '/items', runtime: 'browser' });
     const out = join(temp, 'result');
     const paths = await writeBundle(out, analysis);
-    assert.ok(paths.some(path => path.endsWith('cases/error-to-test.json')));
+    assert.ok(paths.some(path => path.endsWith(join('cases', 'error-to-test.json'))));
     assert.deepEqual(await verifyBundle(out, { input: source }), { suite: true, reviewed: false, sourceChecked: true });
     await assert.rejects(writeBundle(out, analysis), /already exists/);
     await assert.rejects(verifyBundle(out, { input: `${source}\nchanged` }), /Input changed/);
