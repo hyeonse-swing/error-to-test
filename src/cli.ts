@@ -210,11 +210,21 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
     if (insideBundle(source, out)) throw new Error('Choose a new review directory outside the source bundle.');
     const port = values.port === undefined ? 0 : Number(values.port);
     if (values.port !== undefined && !/^\d+$/.test(values.port) || !Number.isSafeInteger(port) || port < 0 || port > 65535) throw new Error('Choose a valid loopback port.');
-    const { origin } = await startReview({ source, output: out,
+    const { server, origin } = await startReview({ source, output: out,
       input: values.input ? await inputContents(values.input, 'verify') : undefined,
       profile: values.profile ? await readBoundedFile(resolve(values.profile), 1024 * 1024) : undefined,
       draft: values.draft ? await readBoundedFile(resolve(values.draft), 1024 * 1024 + 1024) : undefined,
     }, port);
+    const shutdown = () => {
+      server.closeAllConnections?.();
+      server.close();
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+    server.once('close', () => {
+      process.off('SIGINT', shutdown);
+      process.off('SIGTERM', shutdown);
+    });
     process.stdout.write(`Open the local review: ${origin}/\nReview output: ${out}\nPress Ctrl+C to stop.\n`);
     return;
   }

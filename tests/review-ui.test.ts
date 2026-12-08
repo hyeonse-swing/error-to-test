@@ -135,7 +135,7 @@ test('a large edited draft saves one copy of the steps and restores the original
   });
   const oversized = JSON.stringify({ profile: { ...profile, scenarios: [{ ...rule, steps }, ...profile.scenarios.slice(1)] }, stepText });
   assert.ok(Buffer.byteLength(oversized) > 1024 * 1024);
-  assert.equal((await post(oversized)).status, 400);
+  assert.equal((await post(oversized)).status, 413);
   rule.steps = [];
   const response = await post(JSON.stringify({ profile, stepText }));
   const result = await response.json();

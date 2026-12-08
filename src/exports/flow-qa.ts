@@ -151,7 +151,7 @@ export function exportFlowQa(analysis: Analysis, options: { reviewed?: boolean }
     });
     result.suite = suite;
     const suiteText = `${JSON.stringify(suite, null, 2)}\n`;
-    if (Buffer.byteLength(suiteText) > 512 * 1024) throw new Error('The generated suite exceeds Flow QA UI\'s 512 KiB limit. Narrow the selected groups or scenario details.');
+    if (Buffer.byteLength(suiteText) > 512 * 1024) throw new Error('The generated suite exceeds Error to Test\'s 512 KiB export limit. Narrow the selected groups or scenario details.');
     result.provenance.suiteSha256 = hash(suiteText);
   }
   return result;
