@@ -74,7 +74,7 @@ This minor release sets both package manifests to `0.2.0` before verification. T
 
 ## Automatic publication
 
-Pull requests and main pushes verify the package on Ubuntu and macOS. An additional Ubuntu job installs the current tarball with pinned Browser Error Log 0.2.12 and Flow QA 0.9.0, then checks the complete capture/analyze/run/link loop in Chromium. Both jobs must pass before a main push prepares an immutable release source:
+Pull requests and main pushes verify the package on Ubuntu, macOS, and Windows. An additional Ubuntu job installs the current tarball with pinned Browser Error Log 0.2.12 and Flow QA 0.9.0, then checks the complete capture/analyze/run/link loop in Chromium. Both jobs must pass before a main push prepares an immutable release source:
 
 - The first publication uses the manifest version (`0.1.0`). A new npm package needs one authenticated bootstrap publication before its Trusted Publisher can be configured.
 - Changes to `src/`, `bin/`, `examples/`, `LICENSE`, `package.json`, `package-lock.json`, or `tsconfig.json` automatically increase patch when the manifest still matches npm latest. The workflow commits the version change as `github-actions[bot]` and publishes that exact commit in the same run.

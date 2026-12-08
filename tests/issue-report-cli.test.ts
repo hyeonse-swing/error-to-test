@@ -41,7 +41,7 @@ test('issue CLI exports one saved group with API parity, traceable hashes, and n
     const saved = run(['issue', source, '--group', selected!.id, '--out', out]);
     assert.equal(saved.status, 0, saved.stderr);
     assert.equal(await readFile(out, 'utf8'), report.stdout);
-    assert.equal((await stat(out)).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(out)).mode & 0o777, 0o600);
     const rejected = run(['issue', source, '--group', unselected!.id, '--out', out]);
     assert.equal(rejected.status, 1);
     assert.equal(await readFile(out, 'utf8'), report.stdout);
@@ -77,7 +77,7 @@ test('issue CLI rejects bad arguments and unsafe output paths before writing', a
       await assert.rejects(stat(out), { code: 'ENOENT' });
     }
     const alias = join(temp, 'alias');
-    await symlink(source, alias, 'dir');
+    await symlink(source, alias, 'junction');
     for (const file of [join(source, 'new.md'), join(source, 'results', 'new.md'), join(alias, 'new.md'),
       join(dirname(source), basename(source).toUpperCase(), 'new.md')]) {
       const rejected = run(['issue', source, '--group', id, '--out', file]);

@@ -288,7 +288,7 @@ test('result discovery rejects malformed JSON names, symlinks, oversized files a
   try {
     const { out } = await makeBundle(temp);
     const results = join(out, 'results');
-    await symlink(temp, results);
+    await symlink(temp, results, 'junction');
     await assert.rejects(readRunSummary(out), /real directory/);
     await rm(results);
     await mkdir(results);
@@ -299,9 +299,17 @@ test('result discovery rejects malformed JSON names, symlinks, oversized files a
     await assert.rejects(readRunSummary(out), /Invalid linked result filename/);
     await rm(badName);
     const linked = join(results, `${randomUUID()}.json`);
-    await symlink(join(results, 'README.txt'), linked);
-    await assert.rejects(readRunSummary(out), /regular file/);
-    await rm(linked);
+    let fileSymlinkCreated = false;
+    try {
+      await symlink(join(results, 'README.txt'), linked);
+      fileSymlinkCreated = true;
+    } catch (error) {
+      if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    }
+    if (fileSymlinkCreated) {
+      await assert.rejects(readRunSummary(out), /regular file/);
+      await rm(linked);
+    }
     await writeFile(linked, 'x'.repeat(2 * 1024 * 1024 + 1));
     await assert.rejects(readRunSummary(out), /exceeds 2 MiB/);
   } finally { await rm(temp, { recursive: true, force: true }); }

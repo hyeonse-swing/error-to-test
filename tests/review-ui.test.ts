@@ -184,4 +184,11 @@ test('review finds exact project and every saved event ID, including groups outs
   assert.equal((await fetch(origin + '/api/reference', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reference: '{}' }),
   })).status, 403);
+  const badJson = await fetch(origin + '/api/draft', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: 'Bearer secret-token-value',
+  });
+  assert.equal(badJson.status, 400);
+  const badJsonBody = await badJson.json();
+  assert.equal(typeof badJsonBody.error, 'string');
+  assert.doesNotMatch(badJsonBody.error, /secret-token-value/);
 });

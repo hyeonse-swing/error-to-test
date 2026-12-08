@@ -35,7 +35,7 @@ Browser Error Log에서 복사한 `{ "project": "...", "eventId": "..." }`를 **
 
 ## 설치
 
-Node.js 22 계열의 22.23.5 이상, Node.js 24 계열의 24.22.3 이상 또는 Node.js 26.13.1 이상이 필요합니다. [2026년 11월 보안 업데이트](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases)를 반영한 최소 버전입니다.
+Node.js `^22.13.0 || ^24.0.0 || >=26.0.0`(22.13.0 이상, 24.0.0 이상 또는 26.0.0 이상)이 필요합니다. 운영·CI 환경에서는 [2026년 11월 보안 업데이트](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases)가 포함된 최신 보안 패치(22.23.5+, 24.22.3+, 26.13.1+) 사용을 권장합니다.
 
 ```sh
 npm install -g @ihyeon/error-to-test
@@ -44,6 +44,14 @@ error-to-test analyze --error "TypeError: item is undefined" --page /items --out
 ```
 
 JavaScript API는 `npm install @ihyeon/error-to-test`로 설치합니다. [배포·검증 안내](docs/releases.md)에서 자동 게시 방식과 검증 범위를 확인할 수 있습니다.
+
+## 호환성
+
+- **Node.js**: `^22.13.0 || ^24.0.0 || >=26.0.0`. CI에서 22.x(`22.13.0`, `22.23.5`), 24.x(`24.0.0`, `24.22.3`), 26.x(`26.0.0`, `26.13.1`)의 최소 버전과 보안 패치 버전을 함께 검증합니다. 최신 보안 패치 사용을 권장하며, 지원이 종료된 홀수 메이저(23, 25)는 제외합니다.
+- **운영체제**: Linux, macOS, Windows(공백과 한글이 포함된 경로 포함). Unix 계열에서는 생성 파일에 `0700`/`0600` 권한을 적용하며 Windows에서는 OS ACL을 따릅니다. 새 `link-run` 결과 저장에는 하드 링크를 지원하는 파일시스템이 필요합니다.
+- **모듈 형식**: ESM(`import { analyzeErrors } from '@ihyeon/error-to-test'`)과 CommonJS(`const { analyzeErrors } = require('@ihyeon/error-to-test')`, Node >= 22.12의 네이티브 `require(esm)` 사용)를 모두 지원하며, 두 소비 방식에 맞는 TypeScript 타입 선언을 제공합니다(`sideEffects: false`, 런타임 의존성 없음).
+- **검토 UI 브라우저**: 표준 ES 모듈, `fetch`, `beforeunload`를 지원하는 최신 데스크톱 브라우저(Chromium, Firefox, Safari). 로컬 검토 서버는 `127.0.0.1` 루프백에만 바인딩됩니다.
+- **미검증 범위**: Node.js 22.13.0 미만 및 지원 종료된 홀수 메이저(23, 25), ES 모듈 미지원 구형 브라우저, 모바일·WebView 실제 테스트 실행(로그 분석만 가능), 하드 링크가 없는 파일시스템에서의 `link-run`, 로컬 검토 UI의 외부 네트워크·다중 사용자 호스팅.
 
 `.nvmrc`의 기본 개발 버전은 Node.js 24.22.3입니다. nvm을 사용한다면 현재 폴더에서 다음을 실행하세요.
 

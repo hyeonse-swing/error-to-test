@@ -166,14 +166,14 @@ test('saved full reports retain file protections; operational and invalid reques
       assert.equal(result.stdout, `Results summary written: ${out}\n`);
       assert.equal(result.stderr, 'Results gate failed: 1 cases match --fail-on (failed=1).\n');
       assert.equal(await readFile(out, 'utf8'), format === 'json' ? `${JSON.stringify(summary, null, 2)}\n` : renderRunSummary(summary));
-      assert.equal((await stat(out)).mode & 0o777, 0o600);
+      if (process.platform !== 'win32') assert.equal((await stat(out)).mode & 0o777, 0o600);
       const existing = run(['results', bundle, '--out', out, '--fail-on', 'failed']);
       assert.equal(existing.status, 1);
       assert.equal(existing.stdout, '');
       assert.doesNotMatch(existing.stderr, /Results gate (failed|passed):/);
     }
     const alias = join(temp, 'results-alias');
-    await symlink(join(bundle, 'results'), alias, 'dir');
+    await symlink(join(bundle, 'results'), alias, 'junction');
     for (const out of [join(bundle, 'results', 'summary.json'), join(bundle, 'RESULTS', 'summary.json'), join(alias, 'summary.json')]) {
       const rejected = run(['results', bundle, '--out', out, '--fail-on', 'failed']);
       assert.equal(rejected.status, 1);

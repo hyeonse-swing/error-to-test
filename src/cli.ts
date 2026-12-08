@@ -86,6 +86,9 @@ Options:
   --max-new N            Compare only: allow 0..10000 only-current signatures; exit 0 within limit, 2 over limit, 1 on error
   --reviewed             Acknowledge review; unresolved questions still block cases
   --report FILE          Normalized Flow QA report (link-run only)
+  --draft FILE           Saved review draft to resume (review only)
+  --port N               Loopback port for local review server (review only; 0..65535, default 0)
+  --help, -h             Show this help message
   --version, -v          Print the package version
 
 No model call or browser execution occurs. Review report.md and cases/error-to-test.json first.
@@ -167,9 +170,9 @@ async function canonicalOutput(path: string): Promise<string> {
 }
 
 function insideBundleResults(bundleRoot: string, path: string): boolean {
-  const rest = relative(bundleRoot, path);
+  const rest = relative(bundleRoot.toLowerCase(), path.toLowerCase());
   if (rest === '' || rest === '..' || rest.startsWith(`..${sep}`) || isAbsolute(rest)) return false;
-  return rest.split(sep, 1)[0]?.toLowerCase() === 'results';
+  return rest.split(sep, 1)[0] === 'results';
 }
 
 function insideBundle(bundleRoot: string, path: string): boolean {
@@ -194,7 +197,7 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
     return;
   }
   if (positionals.length === 0) {
-    if (Object.keys(values).length) throw new Error('A command is required. Use analyze, init-profile, refine, reselect, issue, verify, prepare-run, link-run, results, compare, readiness, coverage, or trace. See --help.');
+    if (Object.keys(values).length) throw new Error('A command is required. Use analyze, review, init-profile, refine, reselect, issue, verify, prepare-run, link-run, results, compare, readiness, coverage, or trace. See --help.');
     process.stdout.write(help);
     return;
   }
@@ -493,11 +496,11 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
     process.stdout.write(`Flow QA workspace: ${out}\nReviewed cases: ${readiness.counts.ready}. Suite SHA-256: ${readiness.suiteSha256}\nOriginal input: ${result.sourceChecked ? 'checked' : 'not supplied'}. No target selected or browser run.\nConnect your chosen target in this workspace. Run cases/error-to-test.json, then use link-run with the original analysis bundle.\n`);
     return;
   }
-  if (command !== 'analyze' || positionals.length !== 1) throw new Error('Use analyze, init-profile, refine, reselect, issue, verify, prepare-run, link-run, results, compare, readiness, coverage, or trace. See --help.');
+  if (command !== 'analyze' || positionals.length !== 1) throw new Error('Use analyze, review, init-profile, refine, reselect, issue, verify, prepare-run, link-run, results, compare, readiness, coverage, or trace. See --help.');
   if (values.report) throw new Error('--report applies to link-run only.');
   if (values['require-pass']) throw new Error('--require-pass applies to results only.');
   if (values['fail-on'] !== undefined) throw new Error('--fail-on applies to results only.');
-  if (values['target-fingerprint'] !== undefined) throw new Error('--target-fingerprint applies to results only.');
+  if (values['target-fingerprint'] !== undefined) throw new Error('--target-fingerprint applies to results or trace only.');
   if (values['event-id'] !== undefined) throw new Error('--event-id applies to trace only.');
   if (values.reference !== undefined) throw new Error('--reference applies to trace only.');
   if (values['max-new'] !== undefined) throw new Error('--max-new applies to compare only.');
