@@ -10,10 +10,10 @@ const files = readdirSync('tests')
   .map(name => join('tests', name));
 
 const env = { ...process.env };
-if (needsStripFlag) {
-  const extra = '--experimental-strip-types --disable-warning=ExperimentalWarning';
-  env.NODE_OPTIONS = env.NODE_OPTIONS ? `${env.NODE_OPTIONS} ${extra}` : extra;
-}
+const extra = needsStripFlag
+  ? '--experimental-strip-types --disable-warning=ExperimentalWarning'
+  : '--disable-warning=ExperimentalWarning';
+env.NODE_OPTIONS = env.NODE_OPTIONS ? `${env.NODE_OPTIONS} ${extra}` : extra;
 
 const result = spawnSync(process.execPath, ['--test', ...files], {
   stdio: 'inherit',
