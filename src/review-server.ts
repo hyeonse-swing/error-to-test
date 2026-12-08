@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { openReview, type ReviewOptions } from './review-session.ts';
+import { redactText } from './redact.ts';
 import { parseCopiedReference } from './trace.ts';
 import { record } from './validation.ts';
 
@@ -62,7 +63,7 @@ export async function startReview(options: ReviewOptions, port = 0) {
       const result = await session.execute(route.slice(5), await readRequest(req));
       res.end(JSON.stringify(result));
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Review operation failed.';
+      const message = redactText(error instanceof Error ? error.message : 'Review operation failed.');
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: message }));
     } finally { if (locked) busy = false; }
   });

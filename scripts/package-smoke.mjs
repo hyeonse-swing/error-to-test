@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -8,40 +8,66 @@ import { randomUUID } from 'node:crypto';
 const root = resolve('.');
 const temp = await mkdtemp(join(tmpdir(), 'error-to-test-consumer-'));
 const npmEnvironment = { ...process.env, npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false', npm_config_offline: 'true' };
+const isWindows = process.platform === 'win32';
+function runNpm(args, options) {
+  if (isWindows && process.env.npm_execpath) {
+    return execFileSync(process.execPath, [process.env.npm_execpath, ...args], options);
+  }
+  return execFileSync(isWindows ? 'npm.cmd' : 'npm', args, { ...options, ...(isWindows ? { shell: true } : {}) });
+}
 try {
-  const packed = JSON.parse(execFileSync('npm', ['pack', '--offline', '--ignore-scripts', '--json', '--cache', join(temp, 'cache'), '--pack-destination', temp], { cwd: root, encoding: 'utf8', env: npmEnvironment }));
+  const packed = JSON.parse(runNpm(['pack', '--offline', '--ignore-scripts', '--json', '--cache', join(temp, 'cache'), '--pack-destination', temp], { cwd: root, encoding: 'utf8', env: npmEnvironment }));
   assert.ok(packed[0].files.every(file => !file.path.startsWith('node_modules/') && !file.path.startsWith('.error-to-test/')));
   for (const file of ['dist/review-server.js', 'ui/review/index.html', 'ui/review/app.js', 'ui/review/style.css']) {
     assert.ok(packed[0].files.some(entry => entry.path === file), `Missing installed review file: ${file}`);
   }
   assert.ok(packed[0].files.some(file => file.path === 'dist/index.js'));
+  assert.ok(packed[0].files.some(file => file.path === 'dist/index.d.ts'));
+  assert.ok(packed[0].files.some(file => file.path === 'dist/cjs/index.d.ts'));
+  assert.ok(packed[0].files.some(file => file.path === 'dist/cjs/package.json'));
   assert.ok(packed[0].files.some(file => file.path === 'dist/coverage.js'));
   assert.ok(packed[0].files.some(file => file.path === 'dist/trace.js'));
   assert.deepEqual(packed[0].files.filter(file => file.path.startsWith('bin/')).map(file => file.path), ['bin/error-to-test.mjs']);
   assert.ok(packed[0].files.some(file => file.path === 'docs/releases.md'));
   for (const path of ['docs/ai.md', 'llms.txt', 'skills/error-to-test/SKILL.md', 'skills/error-to-test/references/workflow.md', 'skills/error-to-test/references/web-steps.md']) {
-    assert.ok(packed[0].files.some(file => file.path === path), `Missing bundled AI artifact: ${path}`);
+    assert.ok(packed[0].files.some(entry => entry.path === path), `Missing bundled AI artifact: ${path}`);
   }
   await writeFile(join(temp, 'package.json'), '{"type":"module","private":true}\n');
-  execFileSync('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', join(temp, 'cache'), join(temp, packed[0].filename)], { cwd: temp, stdio: 'pipe', env: npmEnvironment });
+  runNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', join(temp, 'cache'), join(temp, packed[0].filename)], { cwd: temp, stdio: 'pipe', env: npmEnvironment });
+  const installedRoot = join(temp, 'node_modules/@ihyeon/error-to-test');
+  const cliBin = join(temp, 'node_modules/.bin/error-to-test');
+  const runCli = args => isWindows
+    ? execFileSync(process.execPath, [join(installedRoot, 'bin/error-to-test.mjs'), ...args], { cwd: temp, encoding: 'utf8', stdio: 'pipe', timeout: 30_000 })
+    : execFileSync(cliBin, args, { cwd: temp, encoding: 'utf8', stdio: 'pipe', timeout: 30_000 });
+  const spawnCli = args => isWindows
+    ? spawnSync(process.execPath, [join(installedRoot, 'bin/error-to-test.mjs'), ...args], { cwd: temp, encoding: 'utf8', timeout: 30_000 })
+    : spawnSync(cliBin, args, { cwd: temp, encoding: 'utf8', timeout: 30_000 });
   const consumer = `import assert from 'node:assert/strict';\nimport { analyzeErrors, createProfileTemplate, exportFlowQa } from '@ihyeon/error-to-test';\nconst analysis=analyzeErrors('TypeError: missing item');\nassert.equal(analysis.candidates.length,1);\nassert.ok(exportFlowQa(analysis).suite.cases[0].questions.length);\nconst profile=createProfileTemplate(analysis);\nassert.equal(profile.scenarios[0].match.groupId,analysis.groups[0].id);\nassert.equal(profile.scenarios[0].requirement,'');\nassert.equal(profile.scenarios[0].setupConfirmed,false);\n`;
   await writeFile(join(temp, 'consumer.mjs'), consumer);
   execFileSync(process.execPath, ['consumer.mjs'], { cwd: temp, stdio: 'pipe' });
-  const bin = execFileSync(join(temp, 'node_modules/.bin/error-to-test'), ['--help'], { cwd: temp, encoding: 'utf8' });
+  const cjsConsumer = `const assert = require('node:assert/strict');\nconst { analyzeErrors, createProfileTemplate, exportFlowQa } = require('@ihyeon/error-to-test');\nconst analysis=analyzeErrors('TypeError: missing item');\nassert.equal(analysis.candidates.length,1);\nassert.ok(exportFlowQa(analysis).suite.cases[0].questions.length);\nconst profile=createProfileTemplate(analysis);\nassert.equal(profile.scenarios[0].match.groupId,analysis.groups[0].id);\nassert.equal(profile.scenarios[0].requirement,'');\nassert.equal(profile.scenarios[0].setupConfirmed,false);\n`;
+  await writeFile(join(temp, 'consumer.cjs'), cjsConsumer);
+  execFileSync(process.execPath, ['consumer.cjs'], { cwd: temp, stdio: 'pipe' });
+  const bin = runCli(['--help']);
   assert.match(bin, /--error/);
-  const installedManifest = JSON.parse(await readFile(join(temp, 'node_modules/@ihyeon/error-to-test/package.json'), 'utf8'));
+  assert.match(bin, /--help, -h/);
+  const installedManifest = JSON.parse(await readFile(join(installedRoot, 'package.json'), 'utf8'));
   for (const option of ['--version', '-v']) {
-    const output = execFileSync(join(temp, 'node_modules/.bin/error-to-test'), [option], { cwd: temp, encoding: 'utf8' });
+    const output = runCli([option]);
     assert.equal(output, `${installedManifest.version}\n`);
   }
-  const installedRoot = join(temp, 'node_modules/@ihyeon/error-to-test');
+  if (isWindows) {
+    const winBin = join(temp, 'node_modules/.bin/error-to-test.cmd');
+    await stat(winBin);
+    const winVersion = execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', winBin, '--version'], { cwd: temp, encoding: 'utf8', timeout: 30_000 });
+    assert.equal(winVersion.trim(), installedManifest.version);
+  }
   const installedSkill = await readFile(join(installedRoot, 'skills/error-to-test/SKILL.md'), 'utf8');
   assert.match(installedSkill, /references\/workflow\.md/);
   assert.match(installedSkill, /trace BUNDLE --event-id ID/);
   const installedWorkflow = await readFile(join(installedRoot, 'skills/error-to-test/references/workflow.md'), 'utf8');
   assert.ok(installedWorkflow.includes('error-to-test analyze'));
   assert.ok(installedWorkflow.includes('error-to-test trace'));
-  const runCli = args => execFileSync(join(temp, 'node_modules/.bin/error-to-test'), args, { cwd: temp, encoding: 'utf8', stdio: 'pipe', timeout: 30_000 });
   const errorFile = join(temp, 'observed-error.txt');
   const initial = join(temp, 'initial');
   const profileFile = join(temp, 'review-profile.json');
@@ -56,7 +82,9 @@ try {
   assert.equal(installedTrace.matches[0].cases[0].status, 'not-run');
   await writeFile(join(temp, 'trace-consumer.mjs'), `import assert from 'node:assert/strict';\nimport {readEventTrace,renderEventTrace} from '@ihyeon/error-to-test';\nconst trace=await readEventTrace(process.argv[2],process.argv[3]);\nassert.equal(trace.found,true);\nassert.match(renderEventTrace(trace),/Event trace/);\n`);
   execFileSync(process.execPath, ['trace-consumer.mjs', initial, eventId], { cwd: temp, stdio: 'pipe' });
-  const absentTrace = spawnSync(join(temp, 'node_modules/.bin/error-to-test'), ['trace', initial, '--event-id', 'absent', '--format', 'json'], { cwd: temp, encoding: 'utf8', timeout: 30_000 });
+  await writeFile(join(temp, 'trace-consumer.cjs'), `const assert=require('node:assert/strict');\nconst {readEventTrace,renderEventTrace}=require('@ihyeon/error-to-test');\n(async()=>{const trace=await readEventTrace(process.argv[2],process.argv[3]);assert.equal(trace.found,true);assert.match(renderEventTrace(trace),/Event trace/);})();\n`);
+  execFileSync(process.execPath, ['trace-consumer.cjs', initial, eventId], { cwd: temp, stdio: 'pipe' });
+  const absentTrace = spawnCli(['trace', initial, '--event-id', 'absent', '--format', 'json']);
   assert.equal(absentTrace.status, 2);
   assert.equal(JSON.parse(absentTrace.stdout).found, false);
   runCli(['init-profile', initial, '--out', profileFile]);
@@ -108,7 +136,7 @@ try {
   assert.ok(extended.candidates.every(candidate => candidate.state === 'draft'));
   assert.equal(extended.candidates.find(candidate => candidate.ruleId === profile.scenarios[0].id).id, refined.candidates[0].id);
   assert.ok(JSON.parse(await readFile(join(extendedAnalysis, 'cases/error-to-test.json'), 'utf8')).cases.every(test => test.questions.some(question => question.includes('Review this draft'))));
-  const readinessCli = args => spawnSync(join(temp, 'node_modules/.bin/error-to-test'), ['readiness', ...args], { cwd: temp, encoding: 'utf8', timeout: 30_000 });
+  const readinessCli = args => spawnCli(['readiness', ...args]);
   const pendingReadiness = readinessCli([extendedAnalysis, '--format', 'json']);
   assert.equal(pendingReadiness.status, 2, pendingReadiness.stderr);
   assert.equal(pendingReadiness.stderr, '');
@@ -194,7 +222,7 @@ try {
   assert.equal(summary.counts.blocked, 1);
   assert.equal(summary.counts.failed, 0);
   assert.ok(!summaryText.includes('demo-private'));
-  const resultGate = args => spawnSync(join(temp, 'node_modules/.bin/error-to-test'), ['results', ...args], { cwd: temp, encoding: 'utf8', timeout: 30_000 });
+  const resultGate = args => spawnCli(['results', ...args]);
   const failedResults = resultGate([reviewed, '--fail-on', 'error', '--fail-on', 'blocked', '--fail-on', 'blocked', '--format', 'json']);
   assert.equal(failedResults.status, 2, failedResults.stderr);
   assert.equal(failedResults.stdout, summaryText);
@@ -211,7 +239,7 @@ try {
   assert.equal(savedResults.status, 2, savedResults.stderr);
   const savedResultText = await readFile(resultGateFile, 'utf8');
   assert.equal(savedResultText, runCli(['results', reviewed]));
-  assert.equal((await stat(resultGateFile)).mode & 0o777, 0o600);
+  if (!isWindows) assert.equal((await stat(resultGateFile)).mode & 0o777, 0o600);
   const overwrittenResults = resultGate([reviewed, '--fail-on', 'blocked', '--out', resultGateFile]);
   assert.equal(overwrittenResults.status, 1);
   assert.ok(!overwrittenResults.stderr.includes('Results gate'));
@@ -247,7 +275,7 @@ try {
   assert.equal(comparison.issues.find(issue => issue.status === 'both').delta, 1);
   await writeFile(join(temp, 'comparison-consumer.mjs'), `import assert from 'node:assert/strict';\nimport {compareBundles,renderComparison} from '@ihyeon/error-to-test';\nconst comparison=await compareBundles(process.argv[2],process.argv[3]);\nassert.equal(comparison.counts.both,1);\nassert.equal(comparison.issues.find(issue=>issue.status==='both').delta,1);\nassert.ok(renderComparison(comparison).includes('only-current'));\n`);
   execFileSync(process.execPath, ['comparison-consumer.mjs', ...comparisonBundles], { cwd: temp, stdio: 'pipe' });
-  const runGate = args => spawnSync(join(temp, 'node_modules/.bin/error-to-test'), ['compare', ...comparisonBundles, ...args], { cwd: temp, encoding: 'utf8', timeout: 30_000 });
+  const runGate = args => spawnCli(['compare', ...comparisonBundles, ...args]);
   const failedGate = runGate(['--max-new', '0', '--format', 'json']);
   assert.equal(failedGate.status, 2, failedGate.stderr);
   assert.deepEqual(JSON.parse(failedGate.stdout), comparison);
@@ -261,7 +289,7 @@ try {
   assert.equal(savedGate.status, 2, savedGate.stderr);
   const gateMarkdown = await readFile(gateFile, 'utf8');
   assert.equal(gateMarkdown, runCli(['compare', ...comparisonBundles]));
-  assert.equal((await stat(gateFile)).mode & 0o777, 0o600);
+  if (!isWindows) assert.equal((await stat(gateFile)).mode & 0o777, 0o600);
   const existingGateOutput = runGate(['--max-new', '0', '--out', gateFile]);
   assert.equal(existingGateOutput.status, 1);
   assert.equal(existingGateOutput.stdout, '');
@@ -298,7 +326,7 @@ try {
   assert.match(await readFile(join(explicit, 'report.md'), 'utf8'), /Explicit group selection/);
   assert.match(runCli(['verify', explicit, '--input', comparisonSources[1]]), /original input: checked/);
   assert.deepEqual(JSON.parse(runCli(['compare', comparisonBundles[0], explicit, '--format', 'json'])).counts, comparison.counts);
-  const invalidGroup = spawnSync(join(temp, 'node_modules/.bin/error-to-test'), ['analyze', '--input', comparisonSources[1], '--group', 'group-0000000000000000', '--out', join(temp, 'unknown-group')], { cwd: temp, encoding: 'utf8', timeout: 30_000 });
+  const invalidGroup = spawnCli(['analyze', '--input', comparisonSources[1], '--group', 'group-0000000000000000', '--out', join(temp, 'unknown-group')]);
   assert.equal(invalidGroup.status, 1);
   assert.equal(invalidGroup.stdout, '');
   await writeFile(join(temp, 'group-consumer.mjs'), `import assert from 'node:assert/strict';\nimport {readFile} from 'node:fs/promises';\nimport {analyzeErrors,analyzeWithBaseline} from '@ihyeon/error-to-test';\nconst [input,baseline,bundle,id]=process.argv.slice(2);\nconst content=await readFile(input,'utf8');\nassert.deepEqual(analyzeErrors(content,{groupIds:[id,id],top:1}),JSON.parse(await readFile(bundle+'/analysis.json','utf8')));\nconst analysis=await analyzeWithBaseline(content,baseline,{groupIds:[id]});\nassert.equal(analysis.selection.onlyCurrentGroupCount,1);\nassert.deepEqual(analysis.candidates.map(candidate=>candidate.groupId),[id]);\n`);
@@ -312,8 +340,8 @@ try {
   const issueFile = join(temp, 'single-issue.md');
   runCli(['issue', explicit, '--group', explicitId, '--out', issueFile]);
   assert.equal(await readFile(issueFile, 'utf8'), issueText);
-  assert.equal((await stat(issueFile)).mode & 0o777, 0o600);
-  const existingIssue = spawnSync(join(temp, 'node_modules/.bin/error-to-test'), ['issue', explicit, '--group', explicitId, '--out', issueFile], { cwd: temp, encoding: 'utf8', timeout: 30_000 });
+  if (!isWindows) assert.equal((await stat(issueFile)).mode & 0o777, 0o600);
+  const existingIssue = spawnCli(['issue', explicit, '--group', explicitId, '--out', issueFile]);
   assert.equal(existingIssue.status, 1);
   assert.equal(await readFile(issueFile, 'utf8'), issueText);
   const unselectedIssue = runCli(['issue', comparisonBundles[1], '--group', explicitId]);
@@ -366,16 +394,26 @@ try {
   for (let index = 0; index < comparisonBundles.length; index++) {
     assert.match(runCli(['verify', comparisonBundles[index], '--input', comparisonSources[index]]), /original input: checked/);
   }
+  const koreanRoot = join(temp, '한국어 경로 테스트');
+  const koreanInput = join(koreanRoot, '오류 목록.txt');
+  const koreanBundle = join(koreanRoot, '분석 결과');
+  await mkdir(koreanRoot, { recursive: true });
+  await writeFile(koreanInput, 'TypeError: missing korean item\n    at render (/app.js:12:4)');
+  runCli(['analyze', '--input', koreanInput, '--page', '/items', '--runtime', 'browser', '--out', koreanBundle]);
+  assert.match(runCli(['verify', koreanBundle, '--input', koreanInput]), /original input: checked/);
+  const koreanAnalysis = JSON.parse(await readFile(join(koreanBundle, 'analysis.json'), 'utf8'));
+  const koreanTrace = JSON.parse(runCli(['trace', koreanBundle, '--event-id', koreanAnalysis.groups[0].eventIds[0], '--format', 'json']));
+  assert.equal(koreanTrace.found, true);
   const reports = [];
   for (let run = 0; run < 2; run++) {
-    const output = execFileSync('npm', ['run', 'demo', '--prefix', installedRoot], { cwd: temp, encoding: 'utf8', env: npmEnvironment, timeout: 30_000 });
+    const output = runNpm(['run', 'demo', '--prefix', installedRoot], { cwd: temp, encoding: 'utf8', env: npmEnvironment, timeout: 30_000 });
     const report = output.match(/^Review (.+)$/m)?.[1];
     assert.ok(report, 'The demo must print its report path.');
     reports.push({ path: report, content: await readFile(report, 'utf8') });
-    const verified = execFileSync(join(temp, 'node_modules/.bin/error-to-test'), ['verify', dirname(report), '--input', join(installedRoot, 'examples/errors.json'), '--profile', join(installedRoot, 'examples/profile.json')], { cwd: temp, encoding: 'utf8', timeout: 30_000 });
+    const verified = runCli(['verify', dirname(report), '--input', join(installedRoot, 'examples/errors.json'), '--profile', join(installedRoot, 'examples/profile.json')]);
     assert.match(verified, /Suite: present; review: pending; original input: checked/);
   }
   assert.notEqual(reports[0].path, reports[1].path);
   assert.equal(await readFile(reports[0].path, 'utf8'), reports[0].content);
-  console.log('Packed package, independent import, installed CLI event trace/issue report/results CI gate/refinement/group selection/coverage/readiness/profile extension/results/comparison with CI limits/baseline/multi-input/JSONL workflows, and repeatable demo: PASS (offline; no runtime dependencies).');
+  console.log('Packed package, independent ESM+CJS import/require, installed CLI event trace/issue report/results CI gate/refinement/group selection/coverage/readiness/profile extension/results/comparison with CI limits/baseline/multi-input/JSONL/Unicode path workflows, and repeatable demo: PASS (offline; no runtime dependencies).');
 } finally { await rm(temp, { recursive: true, force: true }); }

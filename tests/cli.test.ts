@@ -20,6 +20,15 @@ async function runWithClosedStdout(args: string[]): Promise<{ status: number | n
     child.on('close', status => resolveRun({ status, stderr }));
   });
 }
+async function tryFileSymlink(target: string, linkPath: string): Promise<boolean> {
+  try {
+    await symlink(target, linkPath);
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') return false;
+    throw error;
+  }
+}
 test('options require a command; bare invocation and help remain available', async () => {
   const temp = await mkdtemp(join(tmpdir(), 'error-to-test-command-'));
   try {
@@ -513,9 +522,10 @@ test('init-profile refuses stale, empty, and invalid requests before writing a f
     const existing = join(temp, 'existing.json');
     await writeFile(existing, 'keep me');
     const link = join(temp, 'profile-link.json');
-    await symlink(existing, link);
-    assert.equal(run(['init-profile', bundle, '--out', link]).status, 1);
-    assert.equal(await readFile(existing, 'utf8'), 'keep me');
+    if (await tryFileSymlink(existing, link)) {
+      assert.equal(run(['init-profile', bundle, '--out', link]).status, 1);
+      assert.equal(await readFile(existing, 'utf8'), 'keep me');
+    }
     for (const args of [
       ['init-profile', bundle], ['init-profile', bundle, '--out', target, 'extra'],
       ['init-profile', bundle, '--out', target, '--input', source],
@@ -602,9 +612,10 @@ test('init-profile extension rejects unsafe profiles and outputs before creating
     assert.match(existingResult.stderr, /already exists/);
     assert.deepEqual(await readFile(profile), profileBytes);
     const alias = join(temp, 'profile-alias.json');
-    await symlink(profile, alias);
-    assert.equal(run(['init-profile', bundle, '--profile', profile, '--out', alias]).status, 1);
-    assert.deepEqual(await readFile(profile), profileBytes);
+    if (await tryFileSymlink(profile, alias)) {
+      assert.equal(run(['init-profile', bundle, '--profile', profile, '--out', alias]).status, 1);
+      assert.deepEqual(await readFile(profile), profileBytes);
+    }
     for (const out of [join(bundle, 'results', 'profile.json'), join(bundle, 'RESULTS', 'profile.json')]) {
       const result = run(['init-profile', bundle, '--out', out]);
       assert.equal(result.status, 1, result.stderr);
@@ -613,7 +624,7 @@ test('init-profile extension rejects unsafe profiles and outputs before creating
     }
     const resultsAlias = join(temp, 'results-alias');
     await mkdir(join(bundle, 'results'));
-    await symlink(join(bundle, 'results'), resultsAlias);
+    await symlink(join(bundle, 'results'), resultsAlias, 'junction');
     const aliasOut = join(resultsAlias, 'extended.json');
     const aliasResult = run(['init-profile', bundle, '--profile', profile, '--out', aliasOut]);
     assert.equal(aliasResult.status, 1, aliasResult.stderr);
@@ -682,7 +693,7 @@ test('results reports only the latest linked run and preserves the source bundle
     assert.equal(written.status, 0, written.stderr);
     assert.equal(written.stdout, `Results summary written: ${output}\n`);
     assert.deepEqual(JSON.parse(await readFile(output, 'utf8')), summary);
-    assert.equal((await stat(output)).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(output)).mode & 0o777, 0o600);
     assert.equal(run(['verify', bundle, '--input', input, '--profile', profile]).status, 0);
     assert.deepEqual(await Promise.all(originalFiles.map(file => readFile(join(bundle, file), 'utf8'))), before);
   } finally { await rm(temp, { recursive: true, force: true }); }
@@ -697,7 +708,7 @@ test('results rejects invalid requests, stale bundles, tampered results, and exi
     const existing = join(temp, 'existing.json');
     await writeFile(existing, 'keep me');
     const link = join(temp, 'symlink.json');
-    await symlink(existing, link);
+    const linkCreated = await tryFileSymlink(existing, link);
     for (const args of [
       ['results', bundle, '--format', 'auto'],
       ['results', bundle, '--format', 'xml'],
@@ -712,7 +723,7 @@ test('results rejects invalid requests, stale bundles, tampered results, and exi
       assert.equal(result.stdout, '');
       await assert.rejects(stat(target), { code: 'ENOENT' });
     }
-    for (const out of [existing, link, temp]) {
+    for (const out of [existing, ...(linkCreated ? [link] : []), temp]) {
       const result = run(['results', bundle, '--out', out]);
       assert.equal(result.status, 1, result.stderr);
       assert.equal(result.stdout, '');
@@ -749,8 +760,8 @@ test('results rejects invalid requests, stale bundles, tampered results, and exi
     const originalResult = await readFile(resultFile, 'utf8');
     const resultsAlias = join(temp, 'results-alias');
     const bundleAlias = join(temp, 'bundle-alias');
-    await symlink(join(bundle, 'results'), resultsAlias, 'dir');
-    await symlink(bundle, bundleAlias, 'dir');
+    await symlink(join(bundle, 'results'), resultsAlias, 'junction');
+    await symlink(bundle, bundleAlias, 'junction');
     for (const [source, out] of [
       [bundle, internal],
       [bundle, resultFile],
@@ -835,7 +846,7 @@ test('compare includes verified groups excluded from TC selection and preserves 
     assert.equal(written.status, 0, written.stderr);
     assert.equal(written.stdout, `Comparison written: ${markdown}\n`);
     assert.match(await readFile(markdown, 'utf8'), /Shared failure/);
-    assert.equal((await stat(markdown)).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(markdown)).mode & 0o777, 0o600);
     assert.deepEqual(await Promise.all([baseline, current].flatMap(bundle => files.map(file => readFile(join(bundle, file))))), before);
     assert.equal(run(['verify', baseline]).status, 0);
     assert.equal(run(['verify', current]).status, 0);
@@ -903,7 +914,7 @@ test('compare --max-new counts distinct only-current signatures and writes the f
     assert.equal(written.stdout, `Comparison written: ${markdown}\n`);
     assert.equal(written.stderr, failed.stderr);
     assert.equal(await readFile(markdown, 'utf8'), plainMarkdown.stdout);
-    assert.equal((await stat(markdown)).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(markdown)).mode & 0o777, 0o600);
     assert.deepEqual(await Promise.all(bundleFiles.flatMap(([bundle, files]) => files.map(file => readFile(join(bundle, file))))), before);
     assert.equal(run(['verify', baseline]).status, 0);
     assert.equal(run(['verify', current]).status, 0);
@@ -1018,17 +1029,17 @@ test('compare rejects invalid, stale, incompatible, and unsafe output requests w
     const existing = join(temp, 'existing.json');
     await writeFile(existing, 'keep me');
     const link = join(temp, 'existing-link.json');
-    await symlink(existing, link);
-    for (const out of [existing, link, temp]) {
+    const linkCreated = await tryFileSymlink(existing, link);
+    for (const out of [existing, ...(linkCreated ? [link] : []), temp]) {
       const rejected = run(['compare', baseline, current, '--out', out]);
       assert.equal(rejected.status, 1, rejected.stderr);
       assert.equal(rejected.stdout, '');
     }
     assert.equal(await readFile(existing, 'utf8'), 'keep me');
     const alias = join(temp, 'baseline-alias');
-    await symlink(baseline, alias, 'dir');
+    await symlink(baseline, alias, 'junction');
     const currentAlias = join(temp, 'current-alias');
-    await symlink(current, currentAlias, 'dir');
+    await symlink(current, currentAlias, 'junction');
     for (const out of [
       join(baseline, 'results', 'compare.md'), join(current, 'results', 'compare.md'),
       join(baseline, 'RESULTS', 'compare.md'), join(current, 'RESULTS', 'compare.md'),
@@ -1165,7 +1176,7 @@ test('analyze --baseline rejects invalid sources and unsafe outputs without writ
     const existing = join(temp, 'existing');
     await writeFile(existing, 'keep');
     const alias = join(temp, 'baseline-alias');
-    await symlink(baseline, alias, 'dir');
+    await symlink(baseline, alias, 'junction');
     for (const out of [
       join(baseline, 'results', 'new'), join(baseline, 'RESULTS', 'new'),
       join(alias, 'results', 'new'), join(alias, 'RESULTS', 'new'), existing,
@@ -1176,7 +1187,7 @@ test('analyze --baseline rejects invalid sources and unsafe outputs without writ
     }
     await mkdir(join(baseline, 'results'));
     const resultsAlias = join(temp, 'results-alias');
-    await symlink(join(baseline, 'results'), resultsAlias, 'dir');
+    await symlink(join(baseline, 'results'), resultsAlias, 'junction');
     for (const out of [join(resultsAlias, 'new'), join(resultsAlias, 'deeper', 'new')]) {
       const rejected = run([...baseArgs, '--baseline', baseline, '--out', out]);
       assert.equal(rejected.status, 1, `${out}: ${rejected.stderr}`);
@@ -1194,4 +1205,51 @@ test('analyze --baseline rejects invalid sources and unsafe outputs without writ
     assert.equal(run(['verify', baseline]).status, 0);
     assert.equal(run(['results', baseline, '--format', 'json']).status, 0);
   } finally { await rm(temp, { recursive: true, force: true }); }
+});
+
+test('CLI handles Korean and spaced file paths across analyze, verify, trace, readiness, and coverage', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'error-to-test-korean-'));
+  try {
+    const folder = join(temp, '한국어 경로 테스트');
+    await mkdir(folder, { recursive: true });
+    const input = join(folder, '오류 목록.txt');
+    const bundle = join(folder, '분석 번들');
+    const profile = join(folder, '검토 프로필.json');
+    await writeFile(input, 'TypeError: item is undefined\n    at render (/items.js:14:5)\n');
+    const analyzed = run(['analyze', '--input', input, '--page', '/items', '--runtime', 'browser', '--out', bundle]);
+    assert.equal(analyzed.status, 0, analyzed.stderr);
+    const verified = run(['verify', bundle, '--input', input]);
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.match(verified.stdout, /original input: checked/);
+    const analysis = JSON.parse(await readFile(join(bundle, 'analysis.json'), 'utf8'));
+    const traced = run(['trace', bundle, '--event-id', analysis.groups[0].eventIds[0], '--format', 'json']);
+    assert.equal(traced.status, 0, traced.stderr);
+    assert.equal(JSON.parse(traced.stdout).found, true);
+    const covered = run(['coverage', bundle, '--format', 'json']);
+    assert.equal(covered.status, 0, covered.stderr);
+    assert.equal(JSON.parse(covered.stdout).counts.observedGroups, 1);
+    const ready = run(['readiness', bundle, '--format', 'json']);
+    assert.equal(ready.status, 2, ready.stderr);
+    assert.equal(JSON.parse(ready.stdout).status, 'blocked');
+    const initialized = run(['init-profile', bundle, '--out', profile]);
+    assert.equal(initialized.status, 0, initialized.stderr);
+    assert.equal(JSON.parse(await readFile(profile, 'utf8')).scenarios.length, 1);
+  } finally { await rm(temp, { recursive: true, force: true }); }
+});
+
+test('help documents review and help flags and command errors list review and trace scope', () => {
+  const helpOut = run(['--help']);
+  assert.equal(helpOut.status, 0, helpOut.stderr);
+  assert.match(helpOut.stdout, /--help, -h/);
+  assert.match(helpOut.stdout, /--draft FILE/);
+  assert.match(helpOut.stdout, /--port N/);
+  const missingCmd = run(['--reviewed']);
+  assert.equal(missingCmd.status, 1);
+  assert.match(missingCmd.stderr, /review/);
+  const unknownCmd = run(['unknown-subcommand']);
+  assert.equal(unknownCmd.status, 1);
+  assert.match(unknownCmd.stderr, /review/);
+  const badFingerprint = run(['analyze', '--error', 'TypeError: x', '--target-fingerprint', '0'.repeat(64)]);
+  assert.equal(badFingerprint.status, 1);
+  assert.match(badFingerprint.stderr, /results or trace only/);
 });

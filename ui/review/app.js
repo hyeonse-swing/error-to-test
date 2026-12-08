@@ -66,8 +66,13 @@ async function request(action, payload) {
     const response = await fetch('/api/' + action, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Operation failed.');
+    const text = await response.text();
+    let result = null;
+    if (text) {
+      try { result = JSON.parse(text); } catch {}
+    }
+    if (!response.ok) throw new Error(result?.error || `Operation failed (HTTP ${response.status}).`);
+    if (!result || typeof result !== 'object') throw new Error('Unexpected response from the local review server.');
     return result;
   } catch (error) {
     showStatus(error.message, true);

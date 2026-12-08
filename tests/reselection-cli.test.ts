@@ -191,7 +191,7 @@ test('CLI rejects unsafe outputs and options before writing', async () => {
       await assert.rejects(stat(out), { code: 'ENOENT' });
     }
     const alias = join(root, 'alias');
-    await symlink(source, alias, 'dir');
+    await symlink(source, alias, 'junction');
     for (const target of [source, join(source, 'nested'), join(alias, 'nested'),
       join(dirname(source), basename(source).toUpperCase(), 'nested')]) {
       const result = run(['reselect', source, '--group', rare, '--profile', profileFile, '--out', target]);

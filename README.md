@@ -16,7 +16,7 @@ Ask your assistant: “Analyze this local error report with Error to Test. Show 
 
 ## Install
 
-Requires Node.js 22.23.5 or newer within Node 22, 24.22.3 or newer within Node 24, or Node.js 26.13.1 or newer. These minimums include the [November 2026 security updates](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases).
+Requires Node.js `^22.13.0 || ^24.0.0 || >=26.0.0` (Node 22.13.0+, 24.0.0+, or 26.0.0+). For production and CI environments, use the latest security patch per line — at least 22.23.5, 24.22.3, or 26.13.1 from the [November 2026 security updates](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases).
 
 ```sh
 npm install -g @ihyeon/error-to-test
@@ -25,6 +25,14 @@ error-to-test analyze --error "TypeError: item is undefined" --page /items --out
 ```
 
 For the JavaScript API, install `npm install @ihyeon/error-to-test`. See [release and verification notes](docs/releases.md) for automatic publishing and the integration proof boundary.
+
+## Compatibility
+
+- **Node.js**: `^22.13.0 || ^24.0.0 || >=26.0.0`. CI verifies both the floor and latest security-patched releases across 22.x (`22.13.0`, `22.23.5`), 24.x (`24.0.0`, `24.22.3`), and 26.x (`26.0.0`, `26.13.1`). Latest security patches are recommended. EOL odd-numbered majors (23, 25) are excluded.
+- **Operating systems**: Linux, macOS, and Windows (including Unicode/Korean file paths with spaces). On Unix-like systems, generated artifacts use `0700`/`0600` permissions; Windows relies on host ACLs. Writing new `link-run` results requires a filesystem with hard links.
+- **Module formats**: Dual ESM (`import { analyzeErrors } from '@ihyeon/error-to-test'`) and CommonJS (`const { analyzeErrors } = require('@ihyeon/error-to-test')`, using native `require(esm)` on Node >= 22.12) with TypeScript declarations for both ESM and CommonJS consumers (`sideEffects: false`, zero runtime dependencies).
+- **Review UI browsers**: Modern evergreen desktop browsers (Chromium, Firefox, Safari) supporting standard ES modules, `fetch`, and `beforeunload`. The review server binds only to `127.0.0.1`.
+- **Not verified**: Node.js below 22.13.0 or EOL odd majors (23, 25); legacy browsers without ES modules; native mobile or WebView test execution (logs can be analyzed, not executed); filesystems without hard-link support for `link-run`; networked or multi-user hosting of the local review UI.
 
 ## Run locally
 

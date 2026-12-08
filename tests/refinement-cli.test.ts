@@ -112,7 +112,7 @@ test('refine rejects unsafe output paths, irrelevant options, bad profiles, and 
       await assert.rejects(stat(out), { code: 'ENOENT' });
     }
     const alias = join(temp, 'alias');
-    await symlink(source, alias, 'dir');
+    await symlink(source, alias, 'junction');
     for (const target of [source, join(source, 'nested'), join(source, 'results', 'nested'), join(alias, 'nested'),
       join(dirname(source), basename(source).toUpperCase(), 'nested')]) {
       const rejected = run(['refine', source, '--profile', file, '--out', target]);

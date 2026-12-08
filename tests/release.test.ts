@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 
 const npmRelease = await import(new URL('../scripts/npm-release.mjs', import.meta.url).href);
 const githubRelease = await import(new URL('../scripts/github-release.mjs', import.meta.url).href);
@@ -153,8 +154,8 @@ test('fresh consumer removes inherited npm auth and config', () => {
   assert.equal(env.NODE_AUTH_TOKEN, undefined);
   assert.equal(env.NPM_TOKEN, undefined);
   assert.equal(env.npm_config_always_auth, undefined);
-  assert.equal(env.NPM_CONFIG_USERCONFIG, '/temporary/consumer/user.npmrc');
-  assert.equal(env.NPM_CONFIG_GLOBALCONFIG, '/temporary/consumer/global.npmrc');
+  assert.equal(env.NPM_CONFIG_USERCONFIG, join('/temporary/consumer', 'user.npmrc'));
+  assert.equal(env.NPM_CONFIG_GLOBALCONFIG, join('/temporary/consumer', 'global.npmrc'));
   assert.equal(env.NPM_CONFIG_REGISTRY, 'https://registry.npmjs.org/');
 });
 
