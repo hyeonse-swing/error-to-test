@@ -43,7 +43,7 @@ error-to-test --version
 error-to-test analyze --error "TypeError: item is undefined" --page /items --out ./new-result
 ```
 
-JavaScript API는 `npm install @ihyeon/error-to-test`로 설치합니다. [배포·검증 안내](docs/releases.md)에서 자동 게시 방식과 검증 범위를 확인할 수 있습니다.
+JavaScript API는 `npm install @ihyeon/error-to-test`로 설치합니다. [배포·검증 안내](https://github.com/hyeonse-swing/error-to-test/blob/main/docs/releases.md)에서 자동 게시 방식과 검증 범위를 확인할 수 있습니다.
 
 ## 호환성
 

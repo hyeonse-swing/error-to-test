@@ -28,7 +28,9 @@ try {
   assert.ok(packed[0].files.some(file => file.path === 'dist/coverage.js'));
   assert.ok(packed[0].files.some(file => file.path === 'dist/trace.js'));
   assert.deepEqual(packed[0].files.filter(file => file.path.startsWith('bin/')).map(file => file.path), ['bin/error-to-test.mjs']);
-  assert.ok(packed[0].files.some(file => file.path === 'docs/releases.md'));
+  for (const excluded of ['docs/releases.md', 'docs/expansion-research-2026-11-17.md', 'docs/event-trace-research-2026-11-18.md']) {
+    assert.ok(!packed[0].files.some(file => file.path === excluded), `Unexpected internal doc in tarball: ${excluded}`);
+  }
   for (const path of ['docs/ai.md', 'llms.txt', 'skills/error-to-test/SKILL.md', 'skills/error-to-test/references/workflow.md', 'skills/error-to-test/references/web-steps.md']) {
     assert.ok(packed[0].files.some(entry => entry.path === path), `Missing bundled AI artifact: ${path}`);
   }
