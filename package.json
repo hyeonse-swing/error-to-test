@@ -52,7 +52,7 @@
     "dist",
     "bin/error-to-test.mjs",
     "ui/review",
-    "docs",
+    "docs/ai.md",
     "skills",
     "llms.txt",
     "examples",
@@ -66,6 +66,7 @@
     "check": "npm run typecheck && npm test && npm run build",
     "prepack": "npm run build",
     "check:package": "npm run build && node scripts/package-smoke.mjs",
+    "smoke:review-browser": "npm run build && node scripts/review-browser-smoke.mjs",
     "smoke:flowqa": "node scripts/flowqa-smoke.ts",
     "smoke:ecosystem": "npm run build && node scripts/ecosystem-smoke.mjs",
     "demo": "node bin/error-to-test.mjs analyze --input examples/errors.json --profile examples/profile.json"
