@@ -43,6 +43,32 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run check:package
+      - name: Verify package exports, types, and pnpm strict consumer
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.22.3'
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit_dir="$RUNNER_TEMP/compat-audit"
+          rm -rf "$audit_dir"
+          mkdir -p "$audit_dir/tools" "$audit_dir/pnpm-consumer"
+          printf '{"private":true}\n' > "$audit_dir/tools/package.json"
+          npm install --prefix "$audit_dir/tools" --no-audit --no-fund publint @arethetypeswrong/cli pnpm@10
+          tarball_name="$(npm pack --ignore-scripts --json --pack-destination "$audit_dir" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); console.log(d[0].filename);")"
+          tarball="$audit_dir/$tarball_name"
+          "$audit_dir/tools/node_modules/.bin/publint" --strict "$tarball"
+          "$audit_dir/tools/node_modules/.bin/attw" "$tarball"
+          printf '{"name":"pnpm-strict-consumer","private":true,"type":"module"}\n' > "$audit_dir/pnpm-consumer/package.json"
+          printf 'node-linker=isolated\nhoist=false\nshamefully-hoist=false\n' > "$audit_dir/pnpm-consumer/.npmrc"
+          pnpm_bin="$audit_dir/tools/node_modules/.bin/pnpm"
+          (
+            cd "$audit_dir/pnpm-consumer"
+            "$pnpm_bin" add --store-dir "$audit_dir/pnpm-store" "$tarball"
+            node --input-type=module -e "import assert from 'node:assert/strict'; import { analyzeErrors, createProfileTemplate, exportFlowQa } from '@ihyeon/error-to-test'; const analysis = analyzeErrors('TypeError: missing item'); assert.equal(analysis.candidates.length, 1); assert.ok(exportFlowQa(analysis).suite?.cases.length); assert.equal(createProfileTemplate(analysis).scenarios[0].match.groupId, analysis.groups[0].id);"
+            node --input-type=commonjs -e "const assert = require('node:assert/strict'); assert.ok(require.resolve('@ihyeon/error-to-test').endsWith('/dist/cjs/index.js')); const { analyzeErrors, createProfileTemplate, exportFlowQa } = require('@ihyeon/error-to-test'); const analysis = analyzeErrors('TypeError: missing item'); assert.equal(analysis.candidates.length, 1); assert.ok(exportFlowQa(analysis).suite.cases.length > 0); assert.equal(createProfileTemplate(analysis).scenarios[0].match.groupId, analysis.groups[0].id);"
+            "$pnpm_bin" exec error-to-test --help | grep -q -- '--error'
+            "$pnpm_bin" exec error-to-test analyze --error "TypeError: missing item" --page /items --runtime browser --out "$audit_dir/pnpm-consumer/out"
+            node --input-type=module -e "import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs'; const a = JSON.parse(readFileSync('out/analysis.json', 'utf8')); assert.equal(a.candidates.length, 1);"
+          )
   ecosystem:
     runs-on: ubuntu-latest
     timeout-minutes: 20

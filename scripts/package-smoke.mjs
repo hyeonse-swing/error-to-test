@@ -23,6 +23,7 @@ try {
   }
   assert.ok(packed[0].files.some(file => file.path === 'dist/index.js'));
   assert.ok(packed[0].files.some(file => file.path === 'dist/index.d.ts'));
+  assert.ok(packed[0].files.some(file => file.path === 'dist/cjs/index.js'));
   assert.ok(packed[0].files.some(file => file.path === 'dist/cjs/index.d.ts'));
   assert.ok(packed[0].files.some(file => file.path === 'dist/cjs/package.json'));
   assert.ok(packed[0].files.some(file => file.path === 'dist/coverage.js'));
@@ -47,7 +48,7 @@ try {
   const consumer = `import assert from 'node:assert/strict';\nimport { analyzeErrors, createProfileTemplate, exportFlowQa } from '@ihyeon/error-to-test';\nconst analysis=analyzeErrors('TypeError: missing item');\nassert.equal(analysis.candidates.length,1);\nassert.ok(exportFlowQa(analysis).suite.cases[0].questions.length);\nconst profile=createProfileTemplate(analysis);\nassert.equal(profile.scenarios[0].match.groupId,analysis.groups[0].id);\nassert.equal(profile.scenarios[0].requirement,'');\nassert.equal(profile.scenarios[0].setupConfirmed,false);\n`;
   await writeFile(join(temp, 'consumer.mjs'), consumer);
   execFileSync(process.execPath, ['consumer.mjs'], { cwd: temp, stdio: 'pipe' });
-  const cjsConsumer = `const assert = require('node:assert/strict');\nconst { analyzeErrors, createProfileTemplate, exportFlowQa } = require('@ihyeon/error-to-test');\nconst analysis=analyzeErrors('TypeError: missing item');\nassert.equal(analysis.candidates.length,1);\nassert.ok(exportFlowQa(analysis).suite.cases[0].questions.length);\nconst profile=createProfileTemplate(analysis);\nassert.equal(profile.scenarios[0].match.groupId,analysis.groups[0].id);\nassert.equal(profile.scenarios[0].requirement,'');\nassert.equal(profile.scenarios[0].setupConfirmed,false);\n`;
+  const cjsConsumer = `const assert = require('node:assert/strict');\nassert.ok(require.resolve('@ihyeon/error-to-test').replace(/\\\\/g, '/').endsWith('/dist/cjs/index.js'));\nconst { analyzeErrors, createProfileTemplate, exportFlowQa } = require('@ihyeon/error-to-test');\nconst analysis=analyzeErrors('TypeError: missing item');\nassert.equal(analysis.candidates.length,1);\nassert.ok(exportFlowQa(analysis).suite.cases[0].questions.length);\nconst profile=createProfileTemplate(analysis);\nassert.equal(profile.scenarios[0].match.groupId,analysis.groups[0].id);\nassert.equal(profile.scenarios[0].requirement,'');\nassert.equal(profile.scenarios[0].setupConfirmed,false);\n`;
   await writeFile(join(temp, 'consumer.cjs'), cjsConsumer);
   execFileSync(process.execPath, ['consumer.cjs'], { cwd: temp, stdio: 'pipe' });
   const bin = runCli(['--help']);
