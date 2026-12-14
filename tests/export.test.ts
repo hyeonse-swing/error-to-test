@@ -95,3 +95,19 @@ test('many individually valid candidates cannot exceed the downstream flow size 
   const candidates = Array.from({ length: 40 }, (_, index) => ({ ...candidate, id: `TC_${index}`, groupId: `group-${index}`, facts: ['x'.repeat(4096)] }));
   assert.throws(() => exportFlowQa({ ...analysis, candidates }), /128 KB/);
 });
+
+test('only oversized flows summarize event IDs, preserving case details and source hashes', () => {
+  const eventIds = Array.from({ length: 100 }, (_, i) => `event-${i}-${'한'.repeat(250)}`);
+  const first = { ...candidate, eventIds };
+  const single = exportFlowQa({ ...analysis, candidates: [first] }, { reviewed: true });
+  assert.ok(single.flow.includes(`- Event IDs: ${eventIds.map(id => JSON.stringify(id)).join(', ')}\n`));
+
+  const second = { ...first, id: 'TC_456', groupId: 'group-2' };
+  const combined = exportFlowQa({ ...analysis, candidates: [first, second] }, { reviewed: true });
+  assert.ok(Buffer.byteLength(combined.flow) <= 128_000);
+  assert.equal(combined.flow.match(/100 total/g)?.length, 2);
+  assert.deepEqual(combined.provenance.mappings.map(mapping => mapping.eventIds), [eventIds, eventIds]);
+  assert.equal(combined.suite?.source?.sha256, hash(combined.flow));
+  assert.equal(combined.provenance.flowSha256, hash(combined.flow));
+  assert.deepEqual(combined.suite?.cases[0], single.suite?.cases[0]);
+});

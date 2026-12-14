@@ -355,7 +355,7 @@ This command accepts 1–100 distinct, previously excluded IDs and a new output 
 
 ## Review and use Flow QA
 
-Generated files (Flow QA source is limited to 128 KB; suite JSON to 512 KiB):
+The bundle includes the following files. The Flow QA source is limited to 128,000 bytes, the suite JSON to 512 KiB and the provenance file to 10 MiB.
 
 - `analysis.json`: coverage, ranked groups, safe representative evidence, full-source context checks, and TC candidates.
 - `report.md`: human-readable analysis with draft and needs-context TC totals, unique error and React component stacks from representative evidence, reported reproduction, preconditions, proposed test steps, and missing context.
@@ -363,19 +363,26 @@ Generated files (Flow QA source is limited to 128 KB; suite JSON to 512 KiB):
 - `cases/error-to-test.json`: Flow QA `suite-1` (omitted when no TC candidates are selected).
 - `provenance.json`: source/profile/analysis/report/flow/suite hashes and event → group → case mappings.
 
-Default suites have a review question on every case. Read the artifacts, confirm the profile/steps, then repeat analysis to **another output directory** with `--reviewed`. This acknowledges review; missing context still blocks execution. No analysis command runs the browser.
+When a flow exceeds the size limit, the exporter shortens its event ID lists, showing the total count and sample IDs when space permits. `analysis.json` and `provenance.json` retain all IDs for each case. If the flow still exceeds the limit, select fewer groups or narrow the scenario details. Every matching scenario keeps a copy of its event IDs. If the mappings or a linked result exceed their limits (10 MiB and 2 MiB respectively) even with compact JSON, split the scenarios across separate analyses.
+
+Default suites have a review question on every case. Read the artifacts and confirm the profile and steps before generating a new bundle with `--reviewed`. The flag acknowledges review. Missing context still blocks execution.
+
+Without a count filter, the bundled examples produce three cases. The manual error lacks an expected behavior, a starting page, reproduction steps, and an observable assertion. Even after review, `prepare-run` exits with code 2 and creates no workspace.
+
+The following example selects the one group with two observations using `--min-count 2`. All observed groups remain in the analysis and report. Run it from the built repository root or the installed package directory with the Flow QA CLI on your PATH. Use fresh output paths. Review the report and profile before running the `--reviewed` line.
 
 ```sh
-node bin/error-to-test.mjs verify .error-to-test/example --input examples/errors.json --profile examples/profile.json
-node bin/error-to-test.mjs analyze --input examples/errors.json --profile examples/profile.json --reviewed --out .error-to-test/reviewed
+node bin/error-to-test.mjs analyze --input examples/errors.json --profile examples/profile.json --min-count 2 --out .error-to-test/review-pending
+node bin/error-to-test.mjs verify .error-to-test/review-pending --input examples/errors.json --profile examples/profile.json
+cat .error-to-test/review-pending/report.md
+node bin/error-to-test.mjs analyze --input examples/errors.json --profile examples/profile.json --min-count 2 --reviewed --out .error-to-test/reviewed
 node bin/error-to-test.mjs prepare-run .error-to-test/reviewed --out ./qa-run --input examples/errors.json --profile examples/profile.json
 flow-qa validate cases/error-to-test.json --workspace ./qa-run
-flow-qa ui --workspace ./qa-run
 ```
 
 The new workspace contains the reviewed flow and suite with their original bytes and an empty target configuration. Choose a fresh path outside the bundle. Exit 2 means at least one selected case still needs review or context, or the selection is empty. Exit 1 indicates invalid input or an output conflict.
 
-Flow QA is installed/configured separately. Its UI can read this `flows/` + `cases/` layout. Select the intended test target, review the cases in Flow QA, and execute there or with its CLI. Source changes invalidate existing bundles/suites; regenerate after review. `verify` checks artifact consistency, and checks original input/profile bytes only when supplied. It is not a signature or proof that a testcase fixes the reported cause. A passing functional assertion does not automatically close an error issue.
+Validation checks the prepared suite without running a browser. To open the workspace, run `flow-qa ui --workspace ./qa-run`. Select the intended test target, review the cases in Flow QA, and execute there or with its CLI. Regenerate and review the bundle after source changes. `verify` checks artifact consistency and checks the original input and profile bytes when their paths are supplied. A passing functional assertion does not automatically close an error issue.
 
 ### Check recorded execution blockers
 

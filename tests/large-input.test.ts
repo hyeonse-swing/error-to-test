@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { analyzeErrors } from '../src/analysis.ts';
+import { verifyBundle, writeBundle } from '../src/artifacts.ts';
+import { linkFlowQaReport } from '../src/results.ts';
+import { readEventTrace } from '../src/trace.ts';
 
 const TOTAL_EVENTS = 10_000;
 const MAX_DURATION_MS = 15_000;
@@ -149,4 +153,58 @@ test('10,000-event JSONL analysis preserves all signatures within duration and h
   t.diagnostic(
     `10,000-event JSONL (${(fileStats.size / (1024 * 1024)).toFixed(2)} MiB, ${analysis.groups.length} groups): ${durationMs.toFixed(1)}ms, heap delta ${(heapDeltaBytes / (1024 * 1024)).toFixed(1)} MiB`,
   );
+});
+
+function repeatedErrorInput() {
+  const ids = Array.from({ length: TOTAL_EVENTS }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  const input = ids.map(id => JSON.stringify({ id, message: 'TypeError: missing title', page: '/items', runtime: 'browser' })).join('\n');
+  return { input, ids };
+}
+
+test('a single recurring error exports all 10,000 UUIDs for verification and trace within the Flow QA source limit', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'error-to-test-repeated-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { input, ids } = repeatedErrorInput();
+  const analysis = analyzeErrors(input, { format: 'jsonl', top: 1 });
+  const directory = join(root, 'bundle');
+  await writeBundle(directory, analysis);
+  assert.deepEqual(await verifyBundle(directory, { input }), { suite: true, reviewed: false, sourceChecked: true });
+
+  const flow = await readFile(join(directory, 'flows/error-to-test.md'), 'utf8');
+  assert.ok(Buffer.byteLength(flow) <= 128_000);
+  assert.ok(flow.includes(ids[0]!));
+  assert.ok(flow.includes('10000 total'));
+  assert.ok(!flow.includes(ids.at(-1)!));
+  const saved = JSON.parse(await readFile(join(directory, 'analysis.json'), 'utf8'));
+  const provenance = JSON.parse(await readFile(join(directory, 'provenance.json'), 'utf8'));
+  assert.deepEqual(saved.candidates[0].eventIds, ids);
+  assert.deepEqual(provenance.mappings[0].eventIds, ids);
+  const trace = await readEventTrace(directory, ids.at(-1)!);
+  assert.equal(trace.matches[0]?.cases[0]?.caseId, analysis.candidates[0]?.id);
+  assert.equal(trace.matches[0]?.status, 'blocked');
+});
+
+test('five scenarios for one high-volume group can link their complete ID lists within 2 MiB', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'error-to-test-repeated-scenarios-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { input, ids } = repeatedErrorInput();
+  const profile = {
+    schemaVersion: 'error-to-test/profile-1', name: 'Items', scenarios: Array.from({ length: 5 }, (_, i) => ({
+      id: `item-${i}`, title: `Item fallback ${i}`, match: { pagePath: '/items' },
+      requirement: 'Missing items show a fallback', expectedSource: 'Fixture', setupConfirmed: true,
+      steps: [{ type: 'open', path: '/items' }, { type: 'assertVisible', locator: { by: 'role', value: 'status' }, visible: true }],
+    })),
+  };
+  const analysis = analyzeErrors(input, { format: 'jsonl', profile });
+  const directory = join(root, 'bundle');
+  await writeBundle(directory, analysis, { reviewed: true });
+  const provenance = JSON.parse(await readFile(join(directory, 'provenance.json'), 'utf8'));
+  const linked = await linkFlowQaReport(directory, {
+    schemaVersion: 'flow-qa/report-1', runId: randomUUID(), suiteHash: provenance.suiteSha256,
+    startedAt: '2026-12-14T00:00:00Z', finishedAt: '2026-12-14T00:01:00Z', status: 'passed',
+    cases: analysis.candidates.map(candidate => ({ id: candidate.id, status: 'passed' })),
+  });
+  assert.ok((await stat(linked)).size <= 2 * 1024 * 1024);
+  const trace = await readEventTrace(directory, ids.at(-1)!);
+  assert.deepEqual(trace.matches[0]?.cases.map(item => item.status), Array(5).fill('passed'));
 });

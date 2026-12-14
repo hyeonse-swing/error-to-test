@@ -89,11 +89,37 @@ function exportCase(candidate: TestCandidate, reviewed: boolean): { requirement:
   return { requirement: { id: requirementId, text: requirementText }, test };
 }
 
+const maxFlowBytes = 128_000;
+type FlowLine = string | { eventIds: readonly string[] };
+
+function eventIdLine(ids: readonly string[], limit: number): string {
+  if (!ids.length) return '- Event IDs: none';
+  if (limit === 0) return `- Event IDs: ${ids.length} total`;
+  const shown = ids.slice(0, limit).map(quoted).join(', ');
+  return ids.length > limit ? `- Event IDs: ${shown} (${ids.length} total)` : `- Event IDs: ${shown}`;
+}
+
+function renderFlow(lines: FlowLine[]): string {
+  // Keep existing bytes and hashes whenever possible. Only the display list may shrink.
+  for (const limit of [Infinity, 5, 1, 0]) {
+    const output: string[] = [];
+    let bytes = 0;
+    for (const line of lines) {
+      const text = typeof line === 'string' ? line : eventIdLine(line.eventIds, limit);
+      bytes += Buffer.byteLength(text) + 1; // Each line ends in LF.
+      if (bytes > maxFlowBytes) break;
+      output.push(text);
+    }
+    if (bytes <= maxFlowBytes) return `${output.join('\n')}\n`;
+  }
+  throw new Error("The generated flow exceeds Flow QA's 128 KB source limit. Narrow the selected groups or scenario details.");
+}
+
 export function exportFlowQa(analysis: Analysis, options: { reviewed?: boolean } = {}): FlowQaExport {
   if (analysis.candidates.length > 100) throw new Error(`Flow QA supports at most 100 cases; received ${analysis.candidates.length}. Narrow the analysis before export.`);
   const reviewed = options.reviewed === true;
   const exported = analysis.candidates.map((candidate) => exportCase(candidate, reviewed));
-  const lines: string[] = [
+  const lines: FlowLine[] = [
     '# Error to test review',
     '',
     `Source SHA-256: ${analysis.source.sha256}`,
@@ -110,7 +136,7 @@ export function exportFlowQa(analysis: Analysis, options: { reviewed?: boolean }
     lines.push(`- Group ID: ${quoted(candidate.groupId)}`);
     if (candidate.ruleId) lines.push(`- Scenario rule: ${quoted(candidate.ruleId)}`);
     lines.push(`- Requirement: ${quoted(item.requirement.text)}`);
-    lines.push(`- Event IDs: ${candidate.eventIds.map(quoted).join(', ') || 'none'}`);
+    lines.push({ eventIds: candidate.eventIds });
     lines.push('- Observed facts:');
     for (const fact of candidate.facts) lines.push(`  - ${quoted(fact)}`);
     if (!candidate.facts.length) lines.push('  - none');
@@ -127,8 +153,7 @@ export function exportFlowQa(analysis: Analysis, options: { reviewed?: boolean }
     for (const step of item.test.steps) lines.push(`  - ${quoted(JSON.stringify(step))}`);
     lines.push('');
   }
-  const flow = `${lines.join('\n')}\n`;
-  if (Buffer.byteLength(flow) > 128_000) throw new Error('The generated flow exceeds Flow QA\'s 128 KB source limit. Narrow the selected groups or scenario details.');
+  const flow = renderFlow(lines);
   const flowSha256 = hash(flow);
   const result: FlowQaExport = {
     flow,

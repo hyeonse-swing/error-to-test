@@ -285,15 +285,28 @@ error-to-test readiness ./other-analysis
 
 이 명령은 이전 후보에서 빠진 서로 다른 묶음 ID 1~100개와 원본 번들 바깥의 새 출력 경로를 받습니다. 관측되지 않은 ID나 묶음 전체 맥락이 없는 옛 번들은 원본 로그로 다시 분석해야 합니다. `--baseline` 또는 명시적 `--group`으로 만든 번들은 당시 제외 규칙을 저장된 순위만으로 되돌릴 수 없어 재선택을 거부합니다. 재선택한 번들에서 또 다른 묶음을 고를 때는 원래 순위를 기록한 분석 번들을 사용하세요. 재선택한 번들을 `refine`으로 정제한 경우에도 같습니다. 원래 분석 번들을 정제한 결과에서는 재선택할 수 있습니다. 기존 `refine`은 원래 선택된 묶음만 다시 생성합니다. API는 `reselectBundle(directory, groupIds, profileJsonText)`이며 저장할 때는 새 경로에 `writeBundle()`을 호출합니다.
 
+## 검토 후 Flow QA 사용
+
+Flow QA 흐름 문서의 한도는 128,000바이트, suite JSON은 512 KiB, `provenance.json`은 10 MiB입니다. 흐름 문서가 한도를 넘으면 이벤트 ID 목록만 줄여 전체 개수를 표시하고, 공간이 허용되면 ID 일부도 함께 보여 줍니다. `analysis.json`과 `provenance.json`에는 각 사례의 전체 ID를 보존합니다. 요약 후에도 한도를 넘으면 선택한 묶음 수나 시나리오의 세부 내용을 줄여 주세요. 한 묶음에 시나리오가 여러 개 연결되면 각 시나리오에 전체 ID가 저장됩니다. JSON의 들여쓰기를 생략해도 매핑 파일이 10 MiB 또는 연결 결과가 2 MiB를 넘으면 시나리오를 나눠 분석하세요.
+
+기본 suite의 각 TC에는 검토 질문이 있습니다. 산출물과 프로필, 테스트 단계를 확인한 뒤 `--reviewed`로 새 번들을 만드세요. 이 옵션은 검토를 확인하는 표시입니다. 미해결 맥락은 계속 실행을 차단합니다.
+
+건수 필터 없이 예제를 분석하면 TC가 3개 생성됩니다. 수동 오류 TC에는 기대 동작, 시작 페이지, 재현 단계, 관찰 가능한 단언이 빠져 있습니다. 검토를 확인해도 `prepare-run`은 종료 코드 2를 반환하며 작업 공간을 생성하지 않습니다.
+
+아래 예제는 `--min-count 2`로 두 번 관측된 오류 묶음 하나를 선택합니다. 관측된 전체 묶음은 분석과 보고서에 남습니다. 터미널에서 `flow-qa`를 실행할 수 있도록 설치한 뒤, 빌드한 저장소 루트나 설치된 패키지 폴더에서 새 출력 경로를 사용하세요. 보고서와 프로필을 확인한 다음 `--reviewed` 명령을 실행하세요.
+
 ```sh
-node bin/error-to-test.mjs verify .error-to-test/example --input examples/errors.json --profile examples/profile.json
-node bin/error-to-test.mjs analyze --input examples/errors.json --profile examples/profile.json --reviewed --out .error-to-test/reviewed
+node bin/error-to-test.mjs analyze --input examples/errors.json --profile examples/profile.json --min-count 2 --out .error-to-test/review-pending
+node bin/error-to-test.mjs verify .error-to-test/review-pending --input examples/errors.json --profile examples/profile.json
+cat .error-to-test/review-pending/report.md
+node bin/error-to-test.mjs analyze --input examples/errors.json --profile examples/profile.json --min-count 2 --reviewed --out .error-to-test/reviewed
 node bin/error-to-test.mjs prepare-run .error-to-test/reviewed --out ./qa-run --input examples/errors.json --profile examples/profile.json
 flow-qa validate cases/error-to-test.json --workspace ./qa-run
-flow-qa ui --workspace ./qa-run
 ```
 
 새 작업 공간에 검토한 흐름과 TC의 원본 바이트를 보존하며 대상 설정은 비어 있습니다. 분석 폴더 밖의 새 경로를 지정하세요. 선택한 TC에 검토·맥락이 더 필요하거나 선택이 비어 있으면 종료 코드 2, 입력·출력 경로에 문제가 있으면 1을 반환합니다.
+
+검증은 브라우저를 실행하지 않고 준비된 suite를 확인합니다. `flow-qa ui --workspace ./qa-run`으로 작업 공간을 열고 실행 대상을 선택한 뒤 Flow QA UI나 CLI에서 테스트할 수 있습니다. `verify`는 산출물의 일관성을 확인하며, 원본 입력과 프로필 경로를 지정하면 해당 파일의 바이트도 검증합니다.
 
 실행 전에는 `readiness`로 **선택된 TC의 기록된 차단 사유**를 모아 확인할 수 있습니다.
 

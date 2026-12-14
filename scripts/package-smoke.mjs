@@ -407,6 +407,19 @@ try {
   const koreanAnalysis = JSON.parse(await readFile(join(koreanBundle, 'analysis.json'), 'utf8'));
   const koreanTrace = JSON.parse(runCli(['trace', koreanBundle, '--event-id', koreanAnalysis.groups[0].eventIds[0], '--format', 'json']));
   assert.equal(koreanTrace.found, true);
+  // The README selects just the recurring example. The unresolved manual case must still block a full run.
+  const exampleSource = ['--input', join(installedRoot, 'examples/errors.json'), '--profile', join(installedRoot, 'examples/profile.json')];
+  const exampleReviewed = join(temp, 'example-reviewed');
+  const exampleWorkspace = join(temp, 'example-workspace');
+  runCli(['analyze', ...exampleSource, '--reviewed', '--out', join(temp, 'all-examples')]);
+  const blocked = spawnCli(['prepare-run', join(temp, 'all-examples'), '--out', exampleWorkspace, ...exampleSource]);
+  assert.equal(blocked.status, 2, blocked.stderr);
+  await assert.rejects(stat(exampleWorkspace), { code: 'ENOENT' });
+  runCli(['analyze', ...exampleSource, '--min-count', '2', '--reviewed', '--out', exampleReviewed]);
+  runCli(['prepare-run', exampleReviewed, '--out', exampleWorkspace, ...exampleSource]);
+  const exampleSuite = JSON.parse(await readFile(join(exampleWorkspace, 'cases/error-to-test.json'), 'utf8'));
+  assert.equal(exampleSuite.cases.length, 1);
+  assert.deepEqual(exampleSuite.cases[0].questions, []);
   const reports = [];
   for (let run = 0; run < 2; run++) {
     const output = runNpm(['run', 'demo', '--prefix', installedRoot], { cwd: temp, encoding: 'utf8', env: npmEnvironment, timeout: 30_000 });

@@ -8,7 +8,19 @@ import { inputSource, validateInputSource } from './input-source.ts';
 import { reselectionChoices } from './reselection-choices.ts';
 import type { Analysis } from './types.ts';
 
+const maxProvenanceBytes = 10 * 1024 * 1024;
+
 export function jsonText(value: unknown): string { return `${JSON.stringify(value, null, 2)}\n`; }
+
+// Preserve the usual layout unless indentation would put the file over its reader's limit.
+export function boundedJsonText(value: unknown, maxBytes: number, message: string): string {
+  const pretty = jsonText(value);
+  if (Buffer.byteLength(pretty) <= maxBytes) return pretty;
+  const compact = `${JSON.stringify(value)}\n`;
+  if (Buffer.byteLength(compact) > maxBytes) throw new Error(message);
+  return compact;
+}
+
 // Use only after callers have sanitized each untrusted field for its context.
 export function fencedText(value: string): string {
   const runs = value.match(/`+/g) ?? [];
@@ -115,7 +127,8 @@ export async function writeBundle(directory: string, analysis: Analysis, options
   exported.provenance.reportSha256 = hash(report);
   const files: Record<string, string> = {
     'analysis.json': jsonText(analysis), 'report.md': report,
-    'flows/error-to-test.md': exported.flow, 'provenance.json': jsonText(exported.provenance),
+    'flows/error-to-test.md': exported.flow,
+    'provenance.json': boundedJsonText(exported.provenance, maxProvenanceBytes, 'Case provenance exceeds 10 MiB. Narrow the selected groups or matching scenarios.'),
     ...(exported.suite ? { 'cases/error-to-test.json': jsonText(exported.suite) } : {}),
   };
   if (Buffer.byteLength(files['analysis.json']!) > 64 * 1024 * 1024 || Buffer.byteLength(report) > 64 * 1024 * 1024) throw new Error('The analysis artifacts exceed 64 MiB. Narrow the input or selected scenario details.');
@@ -158,7 +171,7 @@ export async function readVerifiedBundle(directory: string, options: { input?: s
   const parse = (content: string, label: string): Record<string, unknown> => {
     try { return record(JSON.parse(content), label); } catch { throw new Error(`${label} is not a valid JSON object.`); }
   };
-  const provenance = parse(await readBoundedFile(resolve(root, 'provenance.json')), 'provenance');
+  const provenance = parse(await readBoundedFile(resolve(root, 'provenance.json'), maxProvenanceBytes), 'provenance');
   if (provenance.schemaVersion !== 'error-to-test/provenance-1' || typeof provenance.reviewed !== 'boolean') throw new Error('Unsupported provenance contract.');
   const report = await readBoundedFile(resolve(root, 'report.md'), 64 * 1024 * 1024);
   if (hash(report) !== provenance.reportSha256) throw new Error('STALE_BUNDLE: The review report changed since export.');
