@@ -96,15 +96,16 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
       - run: npm ci
-      - name: Install Playwright Chromium for review UI E2E
+      - name: Install Playwright Chromium and axe-core for review UI E2E
         run: |
           mkdir -p "$RUNNER_TEMP/review-playwright"
           printf '{"private":true}\n' > "$RUNNER_TEMP/review-playwright/package.json"
-          npm install --prefix "$RUNNER_TEMP/review-playwright" --no-audit --no-fund playwright
+          npm install --prefix "$RUNNER_TEMP/review-playwright" --no-audit --no-fund playwright axe-core
           "$RUNNER_TEMP/review-playwright/node_modules/.bin/playwright" install chromium --with-deps
       - name: Run review UI browser E2E and accessibility smoke
         env:
           PLAYWRIGHT_PATH: ${{ runner.temp }}/review-playwright/node_modules/playwright
+          AXE_CORE_PATH: ${{ runner.temp }}/review-playwright/node_modules/axe-core/axe.min.js
         run: npm run smoke:review-browser
   prepare:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -70,7 +70,70 @@ async function tabUntil(page, predicate, arg, { shift = false, maxTabs = 20 } = 
   return false;
 }
 
+async function resolveAxeCorePath() {
+  const configured = process.env.AXE_CORE_PATH?.trim();
+  if (configured) {
+    const resolved = resolve(configured);
+    const info = await stat(resolved);
+    const candidate = info.isDirectory() ? join(resolved, 'axe.min.js') : resolved;
+    await stat(candidate);
+    return candidate;
+  }
+  const playwrightConfigured = process.env.PLAYWRIGHT_PATH?.trim();
+  if (playwrightConfigured) {
+    const resolvedPlaywright = resolve(playwrightConfigured);
+    const info = await stat(resolvedPlaywright);
+    const baseDir = info.isDirectory() ? resolvedPlaywright : dirname(resolvedPlaywright);
+    for (const candidate of [
+      join(dirname(baseDir), 'axe-core', 'axe.min.js'),
+      join(baseDir, '..', 'axe-core', 'axe.min.js'),
+    ]) {
+      try {
+        await stat(candidate);
+        return candidate;
+      } catch {
+        // Try next candidate
+      }
+    }
+  }
+  try {
+    const requireHere = createRequire(import.meta.url);
+    return requireHere.resolve('axe-core/axe.min.js');
+  } catch (error) {
+    throw new Error(
+      'axe-core is required for smoke:review-browser. Install axe-core alongside playwright or set AXE_CORE_PATH=/path/to/node_modules/axe-core/axe.min.js.',
+      { cause: error },
+    );
+  }
+}
+
+async function assertNoAxeViolations(page, axePath, stage) {
+  const loaded = await page.evaluate(() => Boolean(globalThis.axe));
+  if (!loaded) {
+    await page.addScriptTag({ path: axePath });
+  }
+  const results = await page.evaluate(async () => {
+    return await globalThis.axe.run(document, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] },
+    });
+  });
+  const summary = results.violations.map(violation => {
+    const nodes = violation.nodes
+      .map(node => `${node.target.join(' ')} (${node.failureSummary ?? 'no summary'})`)
+      .join('; ');
+    return `[${violation.impact ?? 'unknown'}] ${violation.id}: ${violation.help} — ${nodes}`;
+  });
+  assert.equal(
+    results.violations.length,
+    0,
+    `axe-core WCAG 2.0 A/AA violations during "${stage}":\n${summary.join('\n')}`,
+  );
+  return { stage, passes: results.passes.length, violations: results.violations.length };
+}
+
 const { chromium } = await loadPlaywright();
+const axeCorePath = await resolveAxeCorePath();
+const axeAudits = [];
 const temp = await mkdtemp(join(tmpdir(), 'error-to-test-review-browser-'));
 let browser;
 let activeReview;
@@ -172,7 +235,7 @@ try {
 
   activeReview = await startReviewCli([bundleDir, '--input', inputFile, '--out', reviewOut1, '--port', '0']);
   browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext();
+  const context = await browser.newContext({ bypassCSP: true });
   const page = await context.newPage();
 
   const pageErrors = [];
@@ -207,6 +270,8 @@ try {
     }).map(control => control.outerHTML.slice(0, 120));
   });
   assert.deepEqual(unlabeledControls, [], `Found unlabeled interactive controls: ${unlabeledControls.join(', ')}`);
+
+  axeAudits.push(await assertNoAxeViolations(page, axeCorePath, 'initial view'));
 
   assert.equal(await nav.locator('.group-button').count(), 3, 'All 3 observed groups should be listed initially.');
   assert.equal(
@@ -301,6 +366,8 @@ try {
   assert.match(await page.locator('.card .lead').textContent(), /ReferenceError: bannerState is not defined/);
   assert.equal(await draftStatus.textContent(), 'Unsaved changes', 'Reference lookup opening an unselected group must preserve unsaved changes.');
 
+  axeAudits.push(await assertNoAxeViolations(page, axeCorePath, 'after reference lookup'));
+
   // Return to first selected group via keyboard (Shift+Tab back to first group button + Enter)
   const focusedFirst = await tabUntil(
     page,
@@ -372,11 +439,14 @@ try {
   await page.getByRole('button', { name: 'Preview changes' }).click();
   await page.getByRole('heading', { name: 'Change preview' }).waitFor({ timeout: 10_000 });
 
+  axeAudits.push(await assertNoAxeViolations(page, axeCorePath, 'change preview'));
+
   // 5. Assert zero page errors and zero console errors
   assert.deepEqual(pageErrors, [], `Unexpected pageerror events: ${pageErrors.join(' | ')}`);
   assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${consoleErrors.join(' | ')}`);
 
-  console.log('Review UI browser E2E & accessibility smoke: PASS (3 groups, BOM reference lookup, filter+keyboard nav, aria-invalid, beforeunload, Save draft + --draft restore, 0 console/page errors).');
+  const axeSummary = axeAudits.map(entry => `${entry.stage}: ${entry.violations} violations / ${entry.passes} passed`).join('; ');
+  console.log(`Review UI browser E2E & accessibility smoke: PASS (3 groups, BOM reference lookup, filter+keyboard nav, aria-invalid, beforeunload, Save draft + --draft restore, 0 console/page errors; axe-core WCAG2A/AA [${axeSummary}]).`);
 } finally {
   if (browser) await browser.close().catch(() => {});
   if (activeReview) await activeReview.stop().catch(() => {});
