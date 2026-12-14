@@ -32,7 +32,7 @@ main{max-width:1400px;margin:auto;padding:clamp(1rem,2.5vw,2.5rem)}
 .sidebar nav{display:grid;gap:.4rem;margin-top:1.2rem}
 .group-button{background:#fff;border:1px solid #d5ddd4;color:inherit;text-align:left;padding:.75rem;overflow-wrap:anywhere}
 .group-button:hover,.group-button[aria-current=true]{border-color:#267a58;background:#edf7ef}
-.group-button small{display:block;color:#65756a;margin-top:.3rem}
+.group-button small{display:block;color:#536559;margin-top:.3rem}
 .main-column,.editor-stack{display:grid;gap:1.1rem;min-width:0}
 .card{background:#fff;border:1px solid #d6ddd5;padding:clamp(1rem,2vw,1.6rem);min-width:0}
 .card .lead{font-size:1.1rem;overflow-wrap:anywhere}
