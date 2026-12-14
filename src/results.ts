@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { jsonText, readVerifiedBundle } from './artifacts.ts';
+import { boundedJsonText, readVerifiedBundle } from './artifacts.ts';
 import { matchesNormalizedFlowQaSuite } from './exports/flow-qa.ts';
 import { compareTimestamps, record, text, timestamp } from './validation.ts';
 import { redactText } from './redact.ts';
@@ -64,8 +64,7 @@ export async function linkFlowQaReport(directory: string, rawReport: unknown): P
     ...(selection === undefined ? {} : { selection }), cases,
     note: 'These results cover the specified assertions. No source issue was automatically closed.',
   };
-  const content = jsonText(output);
-  if (Buffer.byteLength(content) > MAX_LINKED_RESULT_BYTES) throw new Error('Linked result exceeds 2 MiB.');
+  const content = boundedJsonText(output, MAX_LINKED_RESULT_BYTES, 'Linked result exceeds 2 MiB. Narrow the matching scenarios or select fewer cases.');
   const resultsRoot = resolve(root, 'results');
   try { await mkdir(resultsRoot, { mode: 0o700 }); }
   catch (error) {
