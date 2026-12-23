@@ -1,0 +1,55 @@
+name: Windows file identity diagnostics
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  volume:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.13.0', '24.0.0', '24.22.3', '26.0.0']
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Compare path and handle metadata without logging identifiers
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { mkdtemp, link, lstat, stat, open, rm, writeFile } from 'node:fs/promises';
+          import { constants } from 'node:fs';
+          import { join } from 'node:path';
+          import { tmpdir } from 'node:os';
+          const root = await mkdtemp(join(tmpdir(), 'identity-'));
+          const file = join(root, 'result.json');
+          const options = { bigint: true };
+          const low = n => BigInt.asUintN(32, n);
+          const compare = (a, b) => ({
+            equal: a === b, lowEqual: low(a) === low(b),
+            pathLow: low(a) === b, handleLow: a === low(b),
+            pathBits: a.toString(2).length, handleBits: b.toString(2).length,
+            eitherZero: !a || !b, signed: a < 0n || b < 0n,
+          });
+          try {
+            await writeFile(file, '{}');
+            const before = await lstat(file, options);
+            const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+            try {
+              const opened = await handle.stat(options);
+              const normal = await stat(file, options);
+              const alias = join(root, 'copy.json');
+              await link(file, alias);
+              const linked = await lstat(alias, options);
+              console.log('IDENTITY', JSON.stringify({
+                node: process.version, uv: process.versions.uv, regular: opened.isFile(),
+                dev: compare(before.dev, opened.dev), ino: compare(before.ino, opened.ino),
+                statDev: compare(normal.dev, opened.dev), statIno: compare(normal.ino, opened.ino),
+                pathMatchesLink: linked.ino === before.ino && linked.dev === before.dev,
+                timestamps: before.mtimeNs === opened.mtimeNs && before.birthtimeNs === opened.birthtimeNs,
+              }));
+            } finally { await handle.close(); }
+          } finally { await rm(root, { recursive: true, force: true }); }
+          JS
