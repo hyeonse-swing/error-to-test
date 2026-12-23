@@ -122,3 +122,23 @@ test('rendering fences and redacts untrusted summary strings', async () => {
     for (const secret of ['secret123', 'secret456', 'secret789']) assert.ok(!markdown.includes(secret));
   } finally { await rm(temp, { recursive: true, force: true }); }
 });
+
+test('the final NFC Flow QA title includes the ID in its 512-byte limit', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'error-to-test-title-'));
+  try {
+    const errors = await readFile('examples/errors.json', 'utf8');
+    const profile = JSON.parse(await readFile('examples/profile.json', 'utf8'));
+    for (const extra of ['', 'A']) {
+      const directory = join(temp, extra || 'limit');
+      profile.scenarios[0].title = '한'.normalize('NFD').repeat(163) + 'A' + extra;
+      const analysis = analyzeErrors(errors, { profile, minCount: 2 });
+      await writeBundle(directory, analysis, { reviewed: true });
+      const summary = await readReadiness(directory);
+      assert.equal(summary.status, extra ? 'blocked' : 'ready');
+      assert.equal(summary.counts.blocked, extra ? 1 : 0);
+      if (extra) assert.match(summary.cases[0]!.blockers.join(' '), /513 UTF-8 bytes.*512/);
+    }
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});

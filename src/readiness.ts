@@ -14,6 +14,8 @@ export interface ReadinessSummary {
   warnings: string[];
 }
 
+// Flow QA validates the final test name, including the ID, after NFC normalization.
+const maxFlowTitleBytes = 512;
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const shaPattern = /^[0-9a-f]{64}$/;
 const notes = [
@@ -97,6 +99,11 @@ export function summarizeReadiness({ analysis, provenance, suite, verification }
       const candidate = candidates.get(mapping.candidateId)!;
       const suiteQuestions = strings(suiteCase.questions, `suite.cases[${index}].questions`);
       const blockers = [...new Set([...suiteQuestions, ...candidate.questions])];
+      const title = text(suiteCase.title, `suite.cases[${index}].title`);
+      const titleBytes = Buffer.byteLength(`[${caseId}] ${title}`.normalize('NFC'), 'utf8');
+      if (titleBytes > maxFlowTitleBytes) {
+        blockers.push(`Shorten the Flow QA case title. Including [ID], it uses ${titleBytes} UTF-8 bytes after NFC normalization (limit ${maxFlowTitleBytes}).`);
+      }
       if (candidate.state === 'needs-context' && blockers.length === 0) blockers.push('Resolve missing context before running this case.');
       if (!verification.reviewed && suiteQuestions.length === 0) blockers.push('Bundle review is pending.');
       cases.push({ caseId, candidateId: mapping.candidateId, groupId: mapping.groupId, state: candidate.state, title: candidate.title, blockers: [...new Set(blockers)] });

@@ -355,6 +355,8 @@ This command accepts 1–100 distinct, previously excluded IDs and a new output 
 
 ## Review and use Flow QA
 
+Before creating a workspace, `readiness` and `prepare-run` check the Flow QA test title. The NFC-normalized `[ID] title` must fit in 512 UTF-8 bytes. Shorten the scenario title and refine the bundle if this check blocks a case. Existing bundles remain readable.
+
 The bundle includes the following files. The Flow QA source is limited to 128,000 bytes, the suite JSON to 512 KiB and the provenance file to 10 MiB.
 
 - `analysis.json`: coverage, ranked groups, safe representative evidence, full-source context checks, and TC candidates.
