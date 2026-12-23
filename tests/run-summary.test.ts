@@ -317,19 +317,21 @@ test('result discovery rejects malformed JSON names, symlinks, oversized files a
   } finally { await rm(temp, { recursive: true, force: true }); }
 });
 
-test('Windows linked results reconcile legacy volume serials and reject identity or metadata changes', async t => {
+test('Windows linked results verify legacy missing volume serials with an independent handle', async t => {
   const temp = await mkdtemp(join(tmpdir(), 'error-to-test-summary-file-id-'));
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const uv = Object.getOwnPropertyDescriptor(process.versions, 'uv')!;
   try {
     const { out, provenance } = await makeBundle(temp);
     const result = await linkFlowQaReport(out, report(provenance, ['blocked']));
     const volume = 0xfedc_ba98n;
-    const wideVolume = 0x1234_5678_fedc_ba98n;
     const inode = 0x0020_0000_0000_0000n;
-    let opened = false;
-    let handleVolume = volume;
+    let opens = 0;
+    let pathVolume = 0n;
+    let finalPathVolume = 0n;
+    let reopenedVolume = volume;
     let handleInode = inode;
-    let finalPathVolume = wideVolume;
+    let differentBirthtime = false;
     let modifyAfterRead = false;
 
     function identify(info: BigIntStats | Stats, dev: bigint, ino: bigint) {
@@ -339,18 +341,20 @@ test('Windows linked results reconcile legacy volume serials and reject identity
     const actualLstat = fs.lstat;
     t.mock.method(fs, 'lstat', async (path: string, options?: { bigint?: boolean }) => {
       const info = await actualLstat(path, options);
-      return path === result ? identify(info, opened ? finalPathVolume : wideVolume, inode) : info;
+      return path === result ? identify(info, opens ? finalPathVolume : pathVolume, inode) : info;
     });
     const actualOpen = fs.open;
     t.mock.method(fs, 'open', async (...args: Parameters<typeof actualOpen>) => {
       const handle = await actualOpen(...args);
       if (args[0] === result) {
-        opened = true;
+        const device = ++opens === 1 ? volume : reopenedVolume;
         const actualStat = handle.stat.bind(handle);
         let statCalls = 0;
         t.mock.method(handle, 'stat', async (options?: { bigint?: boolean }) => {
-          const info = identify(await actualStat(options), handleVolume, handleInode);
-          if (++statCalls === 2 && modifyAfterRead && 'ctimeNs' in info) info.ctimeNs += 1n;
+          const info = identify(await actualStat(options), device, handleInode);
+          statCalls++;
+          if (differentBirthtime && 'birthtimeNs' in info) info.birthtimeNs += 1n;
+          if (modifyAfterRead && statCalls === 2 && 'ctimeNs' in info) info.ctimeNs += 1n;
           return info;
         });
       }
@@ -358,27 +362,42 @@ test('Windows linked results reconcile legacy volume serials and reject identity
     });
     syncBuiltinESMExports();
     Object.defineProperty(process, 'platform', { value: 'win32' });
+    Object.defineProperty(process.versions, 'uv', { value: '1.50.0' });
 
     const read = () => {
-      opened = false;
+      opens = 0;
       return readRunSummary(out);
     };
     assert.equal((await read()).runCount, 1);
-    handleVolume = volume + 1n;
+    assert.equal(opens, 2);
+    pathVolume = (1n << 32n) + volume;
     await assert.rejects(read(), /changed while opening/);
-    handleVolume = volume;
+    pathVolume = 0n;
+    differentBirthtime = true;
+    await assert.rejects(read(), /changed while opening/);
+    differentBirthtime = false;
     handleInode = inode + 1n; // The two IDs would compare equal as JS numbers.
     await assert.rejects(read(), /changed while opening/);
     handleInode = inode;
-    finalPathVolume = wideVolume + (1n << 32n);
+    reopenedVolume = volume + 1n;
     await assert.rejects(read(), /changed while reading/);
-    finalPathVolume = wideVolume;
+    reopenedVolume = volume;
+    finalPathVolume = 1n << 32n;
+    await assert.rejects(read(), /changed while reading/);
+    finalPathVolume = 0n;
     modifyAfterRead = true;
     await assert.rejects(read(), /changed while reading/);
+    modifyAfterRead = false;
+    Object.defineProperty(process.versions, 'uv', { value: '1.52.1' });
+    await assert.rejects(read(), /changed while opening/);
+    pathVolume = finalPathVolume = volume;
+    assert.equal((await read()).runCount, 1);
+    assert.equal(opens, 1);
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
     Object.defineProperty(process, 'platform', platform);
+    Object.defineProperty(process.versions, 'uv', uv);
     await rm(temp, { recursive: true, force: true });
   }
 });
