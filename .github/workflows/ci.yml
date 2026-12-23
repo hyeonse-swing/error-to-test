@@ -87,8 +87,16 @@ jobs:
           path: output/ecosystem/verification.json
           if-no-files-found: ignore
   review-browser:
-    runs-on: ubuntu-latest
+    name: Review UI (${{ matrix.browser }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: chromium, os: ubuntu-latest }
+          - { browser: firefox, os: ubuntu-latest }
+          - { browser: webkit, os: macos-latest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -96,20 +104,43 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
       - run: npm ci
-      - name: Install Playwright Chromium and axe-core for review UI E2E
+      - name: Install Playwright and axe-core for review UI E2E
         run: |
           mkdir -p "$RUNNER_TEMP/review-playwright"
           printf '{"private":true}\n' > "$RUNNER_TEMP/review-playwright/package.json"
-          npm install --prefix "$RUNNER_TEMP/review-playwright" --no-audit --no-fund playwright axe-core
-          "$RUNNER_TEMP/review-playwright/node_modules/.bin/playwright" install chromium --with-deps
+          npm install --prefix "$RUNNER_TEMP/review-playwright" --no-audit --no-fund playwright@1.66.1 axe-core@4.14.1
+      - name: Install browser and system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: '"$RUNNER_TEMP/review-playwright/node_modules/.bin/playwright" install "${{ matrix.browser }}" --with-deps'
+      - name: Install browser (macOS)
+        if: runner.os == 'macOS'
+        run: '"$RUNNER_TEMP/review-playwright/node_modules/.bin/playwright" install "${{ matrix.browser }}"'
       - name: Run review UI browser E2E and accessibility smoke
         env:
           PLAYWRIGHT_PATH: ${{ runner.temp }}/review-playwright/node_modules/playwright
           AXE_CORE_PATH: ${{ runner.temp }}/review-playwright/node_modules/axe-core/axe.min.js
-        run: npm run smoke:review-browser
+        run: npm run smoke:review-browser -- ${{ matrix.browser }}
+  review-safari:
+    name: Review UI (Safari)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Enable Safari WebDriver on the hosted runner
+        run: sudo /usr/bin/safaridriver --enable
+      - name: Verify review editing and draft recovery in Safari
+        run: node scripts/review-safari-smoke.mjs
   prepare:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, ecosystem, review-browser]
+    needs: [verify, ecosystem, review-browser, review-safari]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { createReviewFixture, startReviewCli } from './review-browser-fixture.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const cliPath = join(root, 'bin/error-to-test.mjs');
+const engine = process.argv[2] ?? 'chromium';
+assert.ok(['chromium', 'firefox', 'webkit'].includes(engine), `Unknown browser engine: ${engine}`);
 
 async function loadPlaywright() {
   const configured = process.env.PLAYWRIGHT_PATH?.trim();
@@ -30,40 +30,11 @@ async function loadPlaywright() {
   }
 }
 
-async function startReviewCli(args) {
-  const child = spawn(process.execPath, [cliPath, 'review', ...args], {
-    cwd: root,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stdout = '';
-  let stderr = '';
-  child.stdout.on('data', chunk => { stdout += chunk; });
-  child.stderr.on('data', chunk => { stderr += chunk; });
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline && child.exitCode === null) {
-    const match = stdout.match(/^Open the local review:\s+(http:\/\/127\.0\.0\.1:\d+)\/?$/m);
-    if (match) {
-      return {
-        origin: match[1],
-        stop: async () => {
-          if (child.exitCode !== null || child.signalCode !== null) return;
-          const exited = new Promise(done => child.once('exit', done));
-          child.kill('SIGTERM');
-          const force = setTimeout(() => child.kill('SIGKILL'), 5_000);
-          await exited;
-          clearTimeout(force);
-        },
-      };
-    }
-    await new Promise(done => setTimeout(done, 50));
-  }
-  if (child.exitCode === null) child.kill('SIGKILL');
-  throw new Error(`Review server did not start.\nstdout:\n${stdout}\nstderr:\n${stderr}`);
-}
-
 async function tabUntil(page, predicate, arg, { shift = false, maxTabs = 20 } = {}) {
   for (let step = 0; step < maxTabs; step++) {
-    await page.keyboard.press(shift ? 'Shift+Tab' : 'Tab');
+    // WebKit on macOS traverses all controls with Option+Tab.
+    const modifiers = [engine === 'webkit' && process.platform === 'darwin' && 'Alt', shift && 'Shift'].filter(Boolean);
+    await page.keyboard.press([...modifiers, 'Tab'].join('+'));
     const matched = await page.evaluate(predicate, arg);
     if (matched) return true;
   }
@@ -131,7 +102,7 @@ async function assertNoAxeViolations(page, axePath, stage) {
   return { stage, passes: results.passes.length, violations: results.violations.length };
 }
 
-const { chromium } = await loadPlaywright();
+const playwright = await loadPlaywright();
 const axeCorePath = await resolveAxeCorePath();
 const axeAudits = [];
 const temp = await mkdtemp(join(tmpdir(), 'error-to-test-review-browser-'));
@@ -139,102 +110,12 @@ let browser;
 let activeReview;
 
 try {
-  const baseEvent = {
-    schemaVersion: 1,
-    project: 'review-demo',
-    environment: 'staging',
-    release: '2026.12.10',
-    sdkVersion: '0.2.18',
-    occurredAt: '2026-12-10T01:00:00Z',
-    sequence: 1,
-    elapsedMs: 12,
-    runtime: 'browser',
-  };
-  const events = [
-    {
-      ...baseEvent,
-      eventId: 'evt-js-1',
-      viewId: 'view-1',
-      type: 'javascript',
-      name: 'TypeError',
-      message: 'TypeError: Cannot read properties of undefined (reading "label")',
-      page: '/items',
-      stack: 'TypeError: Cannot read properties of undefined\n    at renderItem (/app/items.js:42:11)',
-    },
-    {
-      ...baseEvent,
-      eventId: 'evt-js-2',
-      viewId: 'view-2',
-      type: 'javascript',
-      name: 'TypeError',
-      message: 'TypeError: Cannot read properties of undefined (reading "label")',
-      page: '/items',
-      stack: 'TypeError: Cannot read properties of undefined\n    at renderItem (/app/items.js:42:11)',
-    },
-    {
-      ...baseEvent,
-      eventId: 'evt-js-3',
-      viewId: 'view-3',
-      type: 'javascript',
-      name: 'TypeError',
-      message: 'TypeError: Cannot read properties of undefined (reading "label")',
-      page: '/items',
-      stack: 'TypeError: Cannot read properties of undefined\n    at renderItem (/app/items.js:42:11)',
-    },
-    {
-      ...baseEvent,
-      eventId: 'evt-net-1',
-      viewId: 'view-4',
-      type: 'network',
-      name: 'HttpError',
-      message: 'GET /api/items failed with 503',
-      page: '/items',
-      network: { method: 'GET', url: '/api/items', status: 503, durationMs: 220 },
-    },
-    {
-      ...baseEvent,
-      eventId: 'evt-net-2',
-      viewId: 'view-5',
-      type: 'network',
-      name: 'HttpError',
-      message: 'GET /api/items failed with 503',
-      page: '/items',
-      network: { method: 'GET', url: '/api/items', status: 503, durationMs: 245 },
-    },
-    {
-      ...baseEvent,
-      eventId: 'evt-unselected-1',
-      viewId: 'view-6',
-      type: 'javascript',
-      name: 'ReferenceError',
-      message: 'ReferenceError: bannerState is not defined',
-      page: '/banner',
-      stack: 'ReferenceError: bannerState is not defined\n    at mountBanner (/app/banner.js:18:5)',
-    },
-  ];
-
-  const inputFile = join(temp, 'errors.json');
-  const bundleDir = join(temp, 'bundle');
-  const reviewOut1 = join(temp, 'review-session-1');
-  const reviewOut2 = join(temp, 'review-session-2');
-  await writeFile(inputFile, JSON.stringify({ schemaVersion: 1, events }, null, 2));
-
-  execFileSync(process.execPath, [cliPath, 'analyze', '--input', inputFile, '--top', '2', '--out', bundleDir], {
-    cwd: root,
-    stdio: 'pipe',
-    timeout: 30_000,
-  });
-
-  const analysis = JSON.parse(await readFile(join(bundleDir, 'analysis.json'), 'utf8'));
-  assert.equal(analysis.groups.length, 3, 'Fixture should produce 3 observed error groups.');
-  assert.equal(analysis.candidates.length, 2, 'Fixture should select top 2 candidates.');
-  const unselectedGroup = analysis.groups.find(group => group.eventIds.includes('evt-unselected-1'));
-  const firstSelectedGroup = analysis.groups.find(group => group.eventIds.includes('evt-js-1'));
-  const secondSelectedGroup = analysis.groups.find(group => group.eventIds.includes('evt-net-1'));
-  assert.ok(unselectedGroup && firstSelectedGroup && secondSelectedGroup);
+  const {
+    inputFile, bundleDir, reviewOut1, reviewOut2, unselectedGroup, firstSelectedGroup, secondSelectedGroup,
+  } = await createReviewFixture(temp);
 
   activeReview = await startReviewCli([bundleDir, '--input', inputFile, '--out', reviewOut1, '--port', '0']);
-  browser = await chromium.launch({ headless: true });
+  browser = await playwright[engine].launch({ headless: true });
   const context = await browser.newContext({ bypassCSP: true });
   const page = await context.newPage();
 
@@ -446,7 +327,7 @@ try {
   assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${consoleErrors.join(' | ')}`);
 
   const axeSummary = axeAudits.map(entry => `${entry.stage}: ${entry.violations} violations / ${entry.passes} passed`).join('; ');
-  console.log(`Review UI browser E2E & accessibility smoke: PASS (3 groups, BOM reference lookup, filter+keyboard nav, aria-invalid, beforeunload, Save draft + --draft restore, 0 console/page errors; axe-core WCAG2A/AA [${axeSummary}]).`);
+  console.log(`Review UI ${engine} ${browser.version()} E2E & accessibility smoke: PASS (3 groups, BOM reference lookup, filter+keyboard nav, aria-invalid, beforeunload, Save draft + --draft restore, 0 console/page errors; axe-core WCAG2A/AA [${axeSummary}]).`);
 } finally {
   if (browser) await browser.close().catch(() => {});
   if (activeReview) await activeReview.stop().catch(() => {});
