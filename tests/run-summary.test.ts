@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import type { BigIntStats, Stats } from 'node:fs';
+import fs, { mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { analyzeErrors } from '../src/analysis.ts';
@@ -313,6 +315,72 @@ test('result discovery rejects malformed JSON names, symlinks, oversized files a
     await writeFile(linked, 'x'.repeat(2 * 1024 * 1024 + 1));
     await assert.rejects(readRunSummary(out), /exceeds 2 MiB/);
   } finally { await rm(temp, { recursive: true, force: true }); }
+});
+
+test('Windows linked results reconcile legacy volume serials and reject identity or metadata changes', async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'error-to-test-summary-file-id-'));
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  try {
+    const { out, provenance } = await makeBundle(temp);
+    const result = await linkFlowQaReport(out, report(provenance, ['blocked']));
+    const volume = 0xfedc_ba98n;
+    const wideVolume = 0x1234_5678_fedc_ba98n;
+    const inode = 0x0020_0000_0000_0000n;
+    let opened = false;
+    let handleVolume = volume;
+    let handleInode = inode;
+    let finalPathVolume = wideVolume;
+    let modifyAfterRead = false;
+
+    function identify(info: BigIntStats | Stats, dev: bigint, ino: bigint) {
+      return Object.assign(info, typeof info.dev === 'bigint' ? { dev, ino } : { dev: Number(dev), ino: Number(ino) });
+    }
+
+    const actualLstat = fs.lstat;
+    t.mock.method(fs, 'lstat', async (path: string, options?: { bigint?: boolean }) => {
+      const info = await actualLstat(path, options);
+      return path === result ? identify(info, opened ? finalPathVolume : wideVolume, inode) : info;
+    });
+    const actualOpen = fs.open;
+    t.mock.method(fs, 'open', async (...args: Parameters<typeof actualOpen>) => {
+      const handle = await actualOpen(...args);
+      if (args[0] === result) {
+        opened = true;
+        const actualStat = handle.stat.bind(handle);
+        let statCalls = 0;
+        t.mock.method(handle, 'stat', async (options?: { bigint?: boolean }) => {
+          const info = identify(await actualStat(options), handleVolume, handleInode);
+          if (++statCalls === 2 && modifyAfterRead && 'ctimeNs' in info) info.ctimeNs += 1n;
+          return info;
+        });
+      }
+      return handle;
+    });
+    syncBuiltinESMExports();
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+
+    const read = () => {
+      opened = false;
+      return readRunSummary(out);
+    };
+    assert.equal((await read()).runCount, 1);
+    handleVolume = volume + 1n;
+    await assert.rejects(read(), /changed while opening/);
+    handleVolume = volume;
+    handleInode = inode + 1n; // The two IDs would compare equal as JS numbers.
+    await assert.rejects(read(), /changed while opening/);
+    handleInode = inode;
+    finalPathVolume = wideVolume + (1n << 32n);
+    await assert.rejects(read(), /changed while reading/);
+    finalPathVolume = wideVolume;
+    modifyAfterRead = true;
+    await assert.rejects(read(), /changed while reading/);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    Object.defineProperty(process, 'platform', platform);
+    await rm(temp, { recursive: true, force: true });
+  }
 });
 
 test('read and direct render redact untrusted text and keep backticks inside fences; stale source fails', async () => {

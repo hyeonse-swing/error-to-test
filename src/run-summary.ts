@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, opendir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { literal, readVerifiedBundle } from './artifacts.ts';
@@ -43,6 +43,7 @@ const maxTotalBytes = 64 * 1024 * 1024;
 type Mapping = { caseId: string; candidateId: string; groupId: string; eventIds: string[] };
 type LinkedCase = Mapping & { status: LinkedCaseStatus; reason?: string };
 type LinkedRun = NonNullable<RunSummary['latestRun']> & { cases: LinkedCase[] };
+type FileIdentity = Pick<BigIntStats, 'dev' | 'ino'>;
 
 function safeId(value: unknown, label: string): string {
   const id = text(value, label);
@@ -67,18 +68,24 @@ function stringList(value: unknown, label: string): string[] {
   return value.map((item, index) => text(item, `${label}[${index}]`));
 }
 
-function sameFile(a: { dev: number; ino: number }, b: { dev: number; ino: number }): boolean {
+function sameFile(a: FileIdentity, b: FileIdentity): boolean {
   return a.dev === b.dev && a.ino === b.ino;
 }
 
+function matchesOpenedFile(path: FileIdentity, opened: FileIdentity): boolean {
+  if (sameFile(path, opened)) return true;
+  // Older libuv on Windows can report a 64-bit volume serial by path and only its low 32 bits by handle.
+  return process.platform === 'win32' && path.ino === opened.ino && BigInt.asUintN(32, path.dev) === opened.dev;
+}
+
 async function readResultFile(path: string, name: string): Promise<{ content: string; bytes: number }> {
-  const before = await lstat(path);
+  const before = await lstat(path, { bigint: true });
   if (!before.isFile() || before.isSymbolicLink()) throw new Error(`Linked result ${name} must be a regular file, not a link or directory.`);
   if (before.size > MAX_LINKED_RESULT_BYTES) throw new Error(`Linked result ${name} exceeds 2 MiB.`);
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
-    const opened = await handle.stat();
-    if (!opened.isFile() || !sameFile(before, opened)) throw new Error(`Linked result ${name} changed while opening.`);
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || !matchesOpenedFile(before, opened)) throw new Error(`Linked result ${name} changed while opening.`);
     if (opened.size > MAX_LINKED_RESULT_BYTES) throw new Error(`Linked result ${name} exceeds 2 MiB.`);
     const chunks: Buffer[] = [];
     const buffer = Buffer.allocUnsafe(64 * 1024);
@@ -90,8 +97,11 @@ async function readResultFile(path: string, name: string): Promise<{ content: st
       if (bytes > MAX_LINKED_RESULT_BYTES) throw new Error(`Linked result ${name} exceeds 2 MiB.`);
       chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
     }
-    const after = await handle.stat();
-    if (!after.isFile() || !sameFile(opened, after) || after.size !== bytes || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) {
+    const after = await handle.stat({ bigint: true });
+    const current = await lstat(path, { bigint: true });
+    if (!after.isFile() || !sameFile(opened, after) || after.size !== BigInt(bytes) ||
+        after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs ||
+        !current.isFile() || current.isSymbolicLink() || !sameFile(before, current)) {
       throw new Error(`Linked result ${name} changed while reading.`);
     }
     return { content: Buffer.concat(chunks, bytes).toString('utf8'), bytes };
@@ -210,7 +220,7 @@ export async function summarizeRunSummary(
 
   const resultsRoot = join(root, 'results');
   let resultsInfo;
-  try { resultsInfo = await lstat(resultsRoot); }
+  try { resultsInfo = await lstat(resultsRoot, { bigint: true }); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
@@ -256,7 +266,7 @@ export async function summarizeRunSummary(
         if (!latest || later(run, latest)) latest = run;
       }
     }
-    const after = await lstat(resultsRoot);
+    const after = await lstat(resultsRoot, { bigint: true });
     if (!after.isDirectory() || after.isSymbolicLink() || !sameFile(resultsInfo, after)) throw new Error('Results directory changed while reading.');
   }
 
