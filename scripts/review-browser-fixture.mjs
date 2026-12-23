@@ -8,9 +8,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const cliPath = join(root, 'bin/error-to-test.mjs');
 
-export async function startReviewCli(args) {
-  const child = spawn(process.execPath, [cliPath, 'review', ...args], {
-    cwd: root,
+export async function startReviewCli(args, { executable = cliPath, cwd = root } = {}) {
+  const child = spawn(process.execPath, [executable, 'review', ...args], {
+    cwd,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';

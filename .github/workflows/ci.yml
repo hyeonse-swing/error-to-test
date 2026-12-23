@@ -31,7 +31,13 @@ jobs:
           - os: macos-latest
             node: '24.22.3'
           - os: windows-latest
+            node: '22.13.0'
+          - os: windows-latest
+            node: '24.0.0'
+          - os: windows-latest
             node: '24.22.3'
+          - os: windows-latest
+            node: '26.0.0'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

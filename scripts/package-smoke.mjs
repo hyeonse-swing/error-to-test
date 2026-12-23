@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { verifyUnicodeHandoff } from './review-unicode-smoke.mjs';
 
 const root = resolve('.');
 const temp = await mkdtemp(join(tmpdir(), 'error-to-test-consumer-'));
@@ -407,6 +408,7 @@ try {
   const koreanAnalysis = JSON.parse(await readFile(join(koreanBundle, 'analysis.json'), 'utf8'));
   const koreanTrace = JSON.parse(runCli(['trace', koreanBundle, '--event-id', koreanAnalysis.groups[0].eventIds[0], '--format', 'json']));
   assert.equal(koreanTrace.found, true);
+  await verifyUnicodeHandoff({ root: koreanRoot, packageRoot: installedRoot, runCli });
   // The README selects just the recurring example. The unresolved manual case must still block a full run.
   const exampleSource = ['--input', join(installedRoot, 'examples/errors.json'), '--profile', join(installedRoot, 'examples/profile.json')];
   const exampleReviewed = join(temp, 'example-reviewed');
