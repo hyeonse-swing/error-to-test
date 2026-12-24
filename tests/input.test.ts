@@ -267,3 +267,10 @@ test('phone numbers and personal URL segments are removed from analysis and stac
   assert.equal(safeUrl('https://example.test/orders/queued123/view'), 'https://example.test/orders/[id]/view');
   assert.equal(redactText('at 2026-12-24T02:20:10Z'), 'at 2026-12-24T02:20:10Z');
 });
+
+test('static member and order routes are usable while private identifiers stay redacted', () => {
+  assert.equal(pagePath('/orders/new'), '/orders/new');
+  assert.equal(pagePath('/users/settings'), '/users/settings');
+  assert.equal(pagePath('/orders/new-member-42'), '/orders/[id]');
+  assert.equal(pagePath('/orders/928374'), '/orders/[id]');
+});

@@ -143,3 +143,8 @@ test('full-source context blocks sampled consensus when an older report conflict
   assert.ok(matched?.questions.includes('Expected behavior differs across reports'));
   assert.ok(matched?.questions.includes('Older report asks about setup'));
 });
+
+test('safe static order path stays available to a profile', () => {
+  const scenario = { id: 'static', title: 'New order', match: { pagePath: '/orders/new' }, requirement: 'Success', expectedSource: 'spec', setupConfirmed: true, preconditions: ['signed in'], steps };
+  assert.doesNotThrow(() => parseProfile({ schemaVersion: 'error-to-test/profile-1', name: 'shop', scenarios: [scenario] }));
+});
