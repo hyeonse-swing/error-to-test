@@ -26,7 +26,11 @@ function redactTextWithoutUrls(value: string): string {
     .replace(/\bBearer\s+[^\s,;"']+/gi, 'Bearer [redacted]')
     .replace(SECRET, '$1=[redacted]')
     .replace(STANDALONE_TOKEN, '[redacted-token]')
-    .replace(EMAIL, '[redacted-email]');
+    .replace(EMAIL, '[redacted-email]')
+    .replace(/(?<!\d)(?:\+82[-. ]?0?1[016789]|01[016789])[-. ]?\d{3,4}[-. ]?\d{4}(?!\d)|\+\d{1,3}(?:[-. ()]?\d){8,14}(?!\d)/g, '[redacted-phone]')
+    .replace(/(\/(?:users?|members?|customers?|orders?|accounts?)\/)[^\s/?#]+/gi, '$1[id]')
+    .replace(/\b((?:user|member|customer|order|account)[_-]?id)\b(["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi, '$1$2[id]')
+    .replace(/[^/\s]{0,192}%40[^/\s]+/gi, '[redacted-email]');
 }
 
 export function redactText(value: string): string {

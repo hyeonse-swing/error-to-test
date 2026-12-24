@@ -256,3 +256,14 @@ test('redacted expected behavior or source cannot authorize a runnable expectati
   }
   assert.doesNotMatch(JSON.stringify(parsed.observations), /alice@example.com|u:p@|token=abc/);
 });
+
+test('phone numbers and personal URL segments are removed from analysis and stacks', () => {
+  const contact = '010-' + '0000-0000';
+  const sample = { ...event, message: 'Contact ' + contact + ' memberId=privateMember99', page: 'https://example.test/users/name%40example.test?private=1' };
+  const cleaned = JSON.stringify(parseInput(JSON.stringify([sample])));
+  assert.doesNotMatch(cleaned, /0000|privateMember99|name%40|private=1/);
+  assert.match(cleaned, /redacted-phone/);
+  assert.equal(redactText('Call +82 10 0000 0000'), 'Call [redacted-phone]');
+  assert.equal(safeUrl('https://example.test/orders/queued123/view'), 'https://example.test/orders/[id]/view');
+  assert.equal(redactText('at 2026-12-24T02:20:10Z'), 'at 2026-12-24T02:20:10Z');
+});

@@ -542,3 +542,7 @@ FLOW_QA_SOURCE=/path/to/flow-qa BROWSER_ERROR_SOURCE=/path/to/browser-error-log 
 `smoke:ecosystem` installs the current built tarball alongside published Browser Error Log 0.2.18 and Flow QA 0.9.9 in a fresh temporary consumer. It checks real JavaScript/resource capture, partial export preservation, the review gate, failures before fixture repair and passes after it, selected-run linkage and the not-run gate, and installed UI/design-system assets. CI requires this check before release preparation. Evidence is written to `output/ecosystem/verification.json`. Set `ERROR_TO_TEST_RELEASE_VERSION=X.Y.Z` to test that exact registry release instead of the local tarball. The script installs Chromium and only runs a controlled local fixture, without production access, login, or model calls.
 
 The optional `smoke:flowqa` uses local Browser Error Log and Flow QA sources in a controlled Chromium demo. It additionally preserves an unresolved case and checks stale-source rejection. It requires their local source/dependencies and an installed Chromium browser.
+
+## Privacy and retention
+
+Known phone formats, email addresses, order and member path segments, and common credentials are masked before analysis. A filter cannot identify every personal detail in free text. Use made-up examples, review the local bundle before sharing, and delete the run directory when it is no longer needed.
